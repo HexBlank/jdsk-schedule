@@ -1,5 +1,6 @@
 package com.zhusijiao.app.ui.schedule
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -12,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -19,6 +21,7 @@ import com.zhusijiao.app.R
 import com.zhusijiao.app.data.ApiClient
 import com.zhusijiao.app.data.ExtraCourseStore
 import com.zhusijiao.app.data.LeaveStore
+import com.zhusijiao.app.data.LocalScheduleStore
 import com.zhusijiao.app.data.PersonalEventStore
 import com.zhusijiao.app.data.Prefs
 import com.zhusijiao.app.data.ScheduleSyncStore
@@ -27,6 +30,9 @@ import com.zhusijiao.app.databinding.FragmentScheduleBinding
 import com.zhusijiao.app.databinding.ItemDayCourseCardBinding
 import com.zhusijiao.app.domain.Course
 import com.zhusijiao.app.domain.DateUtils
+import com.zhusijiao.app.domain.EamsExam
+import com.zhusijiao.app.domain.EamsExamSnapshot
+import com.zhusijiao.app.domain.EamsTerm
 import com.zhusijiao.app.domain.ExtraCourse
 import com.zhusijiao.app.domain.ExtraCourses
 import com.zhusijiao.app.domain.Leave
@@ -38,6 +44,8 @@ import com.zhusijiao.app.domain.ScheduleOccurrences
 import com.zhusijiao.app.domain.ScheduleTime
 import com.zhusijiao.app.domain.ScheduleView
 import com.zhusijiao.app.domain.TimetableAppearance
+import com.zhusijiao.app.domain.examDisplayWeeks
+import com.zhusijiao.app.domain.exams
 import com.zhusijiao.app.ui.common.ActionSheet
 import com.zhusijiao.app.ui.common.AddEntrySheet
 import com.zhusijiao.app.ui.common.AppToast
@@ -47,6 +55,7 @@ import com.zhusijiao.app.ui.common.BottomNavView
 import com.zhusijiao.app.ui.common.ColorPickerSheet
 import com.zhusijiao.app.ui.common.CourseDetailSheet
 import com.zhusijiao.app.ui.common.EventDetailSheet
+import com.zhusijiao.app.ui.common.ExamDetailSheet
 import com.zhusijiao.app.ui.common.ExportFlow
 import com.zhusijiao.app.ui.common.HolidaySheet
 import com.zhusijiao.app.ui.common.LeaveFlow
@@ -55,6 +64,7 @@ import com.zhusijiao.app.ui.common.TimetableView
 import com.zhusijiao.app.ui.common.RescheduleSheet
 import com.zhusijiao.app.ui.common.WeekPickerSheet
 import com.zhusijiao.app.ui.course.CourseEditorActivity
+import com.zhusijiao.app.ui.eams.EamsWebActivity
 import com.zhusijiao.app.ui.event.EventEditorActivity
 import com.zhusijiao.app.ui.importer.ImportActivity
 import com.zhusijiao.app.ui.join.JoinActivity
@@ -64,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.zhusijiao.app.util.Rpx
 import com.zhusijiao.app.util.Ui
+import org.json.JSONObject
 import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -100,6 +111,7 @@ class ScheduleFragment : Fragment(), Refreshable {
     /** 视图模式：false = 周视图，true = 今日视图。 */
     private var dayViewMode = false
     private var restoredWeek: Int? = null
+    private var examTargetId: String? = null
     private var contentState = STATE_LOADING
     private var syncRunning = false
 
@@ -109,6 +121,20 @@ class ScheduleFragment : Fragment(), Refreshable {
 
     /** 打开中的调休面板：保存后就地刷新，不必关掉再进。 */
     private var holidaySheet: HolidaySheet? = null
+
+    private val examLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val targetId = examTargetId
+        examTargetId = null
+        if (result.resultCode == Activity.RESULT_OK && targetId != null) {
+            val json = result.data?.getStringExtra(EamsWebActivity.EXTRA_JSON)
+            if (json != null) handleExamImport(targetId, json)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        examTargetId = savedInstanceState?.getString(STATE_EXAM_TARGET)
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentScheduleBinding.inflate(inflater, container, false)
@@ -122,9 +148,14 @@ class ScheduleFragment : Fragment(), Refreshable {
         binding.timetable.onCourseClick = { click -> showCourse(click) }
         binding.timetable.onCourseLongClick = { click -> showCourseColorSheet(click) }
         binding.timetable.canLongClickCourse = { course -> canRecolor(course) }
-        binding.timetable.onDayClick = { click -> showHolidaySheet(click.week, click.day) }
+        binding.timetable.onDayClick = { click ->
+            if (click.week <= (schedule?.totalWeeks ?: 0)) showHolidaySheet(click.week, click.day)
+        }
         binding.timetable.onEventClick = { click -> showEvent(click) }
-        binding.timetable.onEmptySlotClick = { week, day, section -> showAddChoice(week, day, section) }
+        binding.timetable.onExamClick = ::showExam
+        binding.timetable.onEmptySlotClick = { week, day, section ->
+            if (week <= (schedule?.totalWeeks ?: 0)) showAddChoice(week, day, section)
+        }
         binding.timetable.onWeekChanged = { week, isFirst, isLast -> updateWeekBar(week, isFirst, isLast) }
         binding.timetable.onPageScroll = { shown, local -> followPage(shown, local) }
         binding.weekCenter.setOnClickListener { showWeekPicker() }
@@ -171,6 +202,7 @@ class ScheduleFragment : Fragment(), Refreshable {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(STATE_WEEK, currentWeek)
+        outState.putString(STATE_EXAM_TARGET, examTargetId)
         super.onSaveInstanceState(outState)
     }
 
@@ -211,7 +243,8 @@ class ScheduleFragment : Fragment(), Refreshable {
                 val sameSchedule = schedule?.id == loadedSchedule.id
                 schedule = loadedSchedule
                 Prefs.activeScheduleId = loadedSchedule.id
-                currentWeekNumber = DateUtils.currentWeek(loadedSchedule.semesterStart, loadedSchedule.totalWeeks)
+                val displayWeeks = loadedSchedule.examDisplayWeeks
+                currentWeekNumber = DateUtils.currentWeek(loadedSchedule.semesterStart, displayWeeks)
                 updateHeaderActions()
                 binding.timetable.setSchedule(
                     loadedSchedule,
@@ -222,10 +255,10 @@ class ScheduleFragment : Fragment(), Refreshable {
                 )
                 if (sameSchedule) {
                     // 周数可能在同步后变化，收敛到合法范围；与当前周相同则不会触发跳转
-                    binding.timetable.goToWeek(currentWeek.coerceIn(1, loadedSchedule.totalWeeks))
+                    binding.timetable.goToWeek(currentWeek.coerceIn(1, displayWeeks))
                 }
                 restoredWeek?.let {
-                    binding.timetable.goToWeek(it.coerceIn(1, loadedSchedule.totalWeeks))
+                    binding.timetable.goToWeek(it.coerceIn(1, displayWeeks))
                     restoredWeek = null
                 }
                 if (introScheduleId == loadedSchedule.id) {
@@ -449,7 +482,8 @@ class ScheduleFragment : Fragment(), Refreshable {
             val isSelected = day == selectedDay
             val isToday = dateInfo?.today == true
             val hasItems = ScheduleOccurrences.occurrencesOn(s, currentWeek, day).isNotEmpty() ||
-                events.any { it.day == day && it.occursIn(currentWeek) }
+                events.any { it.day == day && it.occursIn(currentWeek) } ||
+                s.exams.any { it.date == dateInfo?.iso }
             val cell = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -557,7 +591,8 @@ class ScheduleFragment : Fragment(), Refreshable {
             val isEvent: Boolean,
             val badge: String,
             val ongoing: Boolean,
-            val faded: Boolean
+            val faded: Boolean,
+            val exam: EamsExam? = null
         )
 
         val entries = mutableListOf<DayEntry>()
@@ -624,7 +659,30 @@ class ScheduleFragment : Fragment(), Refreshable {
             )
         }
 
-        entries.sortWith(compareBy({ it.startSection }, { it.isEvent }, { it.startTime }))
+        val dayExams = s.exams.filter { it.date == dateIso }
+        dayExams.forEach { exam ->
+            val start = ScheduleTime.minutesOf(exam.startTime)
+            val end = ScheduleTime.minutesOf(exam.endTime)
+            entries += DayEntry(
+                title = exam.courseName,
+                position = exam.position,
+                teacher = exam.seat.takeIf { it.isNotBlank() }?.let { getString(R.string.exam_seat, it) }.orEmpty(),
+                startSection = 0,
+                endSection = 0,
+                startTime = exam.startTime,
+                endTime = exam.endTime,
+                color = palette[exam.courseName]?.background
+                    ?: ScheduleView.manualPalette(s.courseColors[exam.courseName])?.background
+                    ?: ContextCompat.getColor(ctx, R.color.danger),
+                isEvent = false,
+                badge = getString(R.string.exam_badge),
+                ongoing = isToday && start != null && end != null && nowMinutes in start until end,
+                faded = showDayFinished && (isPastDay || (isToday && end != null && nowMinutes >= end)),
+                exam = exam
+            )
+        }
+        if (dayExams.isEmpty()) entries.sortWith(compareBy({ it.startSection }, { it.isEvent }, { it.startTime }))
+        else entries.sortBy { it.startTime.ifBlank { "24:00" } }
 
         if (entries.isEmpty()) {
             b.dayEmptyCard.visibility = View.VISIBLE
@@ -688,22 +746,28 @@ class ScheduleFragment : Fragment(), Refreshable {
                 card.dayBadge.setTextColor(fgColor)
             }
 
-            val sectionLabel = if (item.startSection == item.endSection) {
-                getString(R.string.day_view_section_single, item.startSection)
-            } else {
-                getString(R.string.day_view_section_range, item.startSection, item.endSection)
+            val sectionLabel = when {
+                item.exam != null -> null
+                item.startSection == item.endSection -> getString(R.string.day_view_section_single, item.startSection)
+                else -> getString(R.string.day_view_section_range, item.startSection, item.endSection)
             }
             card.dayPlace.text = listOfNotNull(
                 item.position.takeIf { it.isNotBlank() },
                 sectionLabel
             ).joinToString(" · ")
+            card.dayPlaceRow.visibility = if (card.dayPlace.text.isEmpty()) View.GONE else View.VISIBLE
 
             if (item.teacher.isNotBlank()) {
                 card.dayTeacherRow.visibility = View.VISIBLE
                 card.dayTeacher.text = item.teacher
+                if (item.exam != null) {
+                    card.dayTeacher.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                    card.dayTeacher.typeface = Typeface.DEFAULT_BOLD
+                }
             }
             card.dayCardRoot.setOnClickListener {
-                binding.timetable.openDayItem(selectedDay, item.title, item.isEvent, item.startSection)
+                if (item.exam != null) showExam(item.exam)
+                else binding.timetable.openDayItem(selectedDay, item.title, item.isEvent, item.startSection)
             }
             b.dayCardList.addView(card.root)
         }
@@ -736,7 +800,7 @@ class ScheduleFragment : Fragment(), Refreshable {
 
     private fun showWeekPicker() {
         val s = schedule ?: return
-        val total = s.totalWeeks.coerceAtLeast(1)
+        val total = s.examDisplayWeeks.coerceAtLeast(1)
         WeekPickerSheet(
             requireContext(),
             totalWeeks = total,
@@ -880,6 +944,7 @@ class ScheduleFragment : Fragment(), Refreshable {
         sharedColors = stored.courseColors
         val updated = ExtraCourses.merge(stored, extras)
         schedule = updated
+        currentWeekNumber = DateUtils.currentWeek(updated.semesterStart, updated.examDisplayWeeks)
         showWeekTitle(titleWeek.takeIf { it > 0 } ?: currentWeek)
         updateHeaderActions()
         binding.timetable.setSchedule(
@@ -1121,15 +1186,24 @@ class ScheduleFragment : Fragment(), Refreshable {
     private fun showMoreActions() {
         val current = schedule ?: return
         val day = defaultHolidayDay()
+        val isTeachingWeek = currentWeek <= current.totalWeeks
         val actions = buildList {
             if (allSchedules.size > 1) add(ActionSheet.Item(getString(R.string.schedule_switch), R.drawable.ic_swap, group = 0) { showScheduleSwitcher() })
-            add(ActionSheet.Item(getString(R.string.course_new_title), R.drawable.ic_menu_add, group = 0) {
-                startActivity(CourseEditorActivity.intent(requireContext(), current.id, null, day, 1))
+            if (isTeachingWeek) {
+                add(ActionSheet.Item(getString(R.string.course_new_title), R.drawable.ic_menu_add, group = 0) {
+                    startActivity(CourseEditorActivity.intent(requireContext(), current.id, null, day, 1))
+                })
+                add(ActionSheet.Item(getString(R.string.event_new_title), R.drawable.ic_calendar, group = 0) {
+                    showEventEditor(null, currentWeek, day, 1)
+                })
+            }
+            add(ActionSheet.Item(getString(R.string.exam_import), R.drawable.ic_calendar, group = 0) {
+                examTargetId = current.id
+                examLauncher.launch(Intent(requireContext(), EamsWebActivity::class.java)
+                    .putExtra(EamsWebActivity.EXTRA_EXAMS, true)
+                    .putExtra(EamsWebActivity.EXTRA_EXAM_TERM, current.eamsTerm?.toJson()?.toString()))
             })
-            add(ActionSheet.Item(getString(R.string.event_new_title), R.drawable.ic_calendar, group = 0) {
-                showEventEditor(null, currentWeek, day, 1)
-            })
-            if (current.isOwner) add(ActionSheet.Item(getString(R.string.holiday_title), R.drawable.ic_menu_holiday, group = 1) {
+            if (current.isOwner && isTeachingWeek) add(ActionSheet.Item(getString(R.string.holiday_title), R.drawable.ic_menu_holiday, group = 1) {
                 showHolidaySheet(currentWeek, day)
             })
             add(ActionSheet.Item(getString(R.string.leave_title), R.drawable.ic_menu_leave, group = 1) {
@@ -1142,6 +1216,73 @@ class ScheduleFragment : Fragment(), Refreshable {
             add(ActionSheet.Item(getString(R.string.library_action_export), R.drawable.ic_menu_export, group = 2) { exportFlow.show(current.id) })
         }
         ActionSheet(requireContext(), current.name, actions).show()
+    }
+
+    private fun handleExamImport(id: String, json: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val snapshot = EamsExamSnapshot.fromJson(JSONObject(json))
+                val target = ApiClient.getSchedule(id)
+                val term = target.eamsTerm
+                when {
+                    term == null -> saveExams(target, snapshot, bind = true)
+                    !term.matches(snapshot.term) -> Ui.alert(
+                        requireContext(), getString(R.string.exam_read_failed),
+                        getString(R.string.exam_term_mismatch, examTermLabel(snapshot.term), examTermLabel(term))
+                    )
+                    else -> saveExams(target, snapshot, bind = false)
+                }
+            } catch (error: Exception) {
+                Ui.toastError(requireContext(), error.message ?: getString(R.string.exam_read_failed))
+            }
+        }
+    }
+
+    private fun examTermLabel(term: EamsTerm): String =
+        term.label.ifBlank { getString(R.string.exam_term_id, term.semesterId) }
+
+    private fun saveExams(target: Schedule, snapshot: EamsExamSnapshot, bind: Boolean) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    LocalScheduleStore.saveExamSnapshot(target.id, target.semesterStart, snapshot, bind)
+                }
+                val message = if (snapshot.exams.isEmpty()) getString(R.string.exam_import_empty)
+                else getString(R.string.exam_import_count, snapshot.exams.size)
+                Ui.toastSuccess(requireContext(), message)
+                if (Prefs.activeScheduleId == target.id) {
+                    val today = DateUtils.formatDate(Calendar.getInstance())
+                    val exam = snapshot.exams.firstOrNull { it.date >= today } ?: snapshot.exams.lastOrNull()
+                    exam?.let {
+                        restoredWeek = DateUtils.weekOfDate(target.semesterStart, it.date)
+                        restoredWeek?.let { week ->
+                            selectedDay = DateUtils.datesForWeek(target.semesterStart, week).indexOfFirst { day ->
+                                day.iso == exam.date
+                            } + 1
+                        }
+                    }
+                    load(silent = true, syncRemote = false)
+                }
+            } catch (error: Exception) {
+                Ui.toastError(requireContext(), error.message ?: getString(R.string.exam_read_failed))
+            }
+        }
+    }
+
+    private fun showExam(exam: EamsExam) {
+        val ctx = requireContext()
+        val s = schedule
+        val tone = if (s != null) {
+            val palette = ScheduleView.buildCoursePaletteMap(
+                s.courses + s.adjustments.map { it.courseSnapshot }, s.courseColors
+            )
+            palette[exam.courseName]?.background
+                ?: ScheduleView.manualPalette(s.courseColors[exam.courseName])?.background
+                ?: ContextCompat.getColor(ctx, R.color.danger)
+        } else {
+            ContextCompat.getColor(ctx, R.color.danger)
+        }
+        ExamDetailSheet(ctx, exam, tone).show()
     }
 
     /** 「⋯」里的「切换课表」：列出本机全部课表，当前那份带勾；点另一份就地切换。 */
@@ -1368,6 +1509,7 @@ class ScheduleFragment : Fragment(), Refreshable {
         private const val STATE_EMPTY = 2
         private const val STATE_ERROR = 3
         private const val STATE_WEEK = "selectedWeek"
+        private const val STATE_EXAM_TARGET = "examTargetId"
         /** 翻过半页时页头标题最多跟着平移多远（半页 ±10dp，始终小于左侧 16dp 留白）。 */
         private const val WEEK_TITLE_SHIFT_DP = 20f
 

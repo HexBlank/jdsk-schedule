@@ -298,7 +298,8 @@ object EamsParser {
             semesterStart = source.optString("semesterStart").trim(),
             totalWeeks = source.optInt("totalWeeks").takeIf { it > 0 } ?: (maxWeek.takeIf { it > 0 } ?: 20),
             timeSlots = timeSlots,
-            courses = mergeAndDistinctCourses(courses)
+            courses = mergeAndDistinctCourses(courses),
+            eamsTerm = EamsTerm.fromJson(source.optJSONObject("eamsTerm"))
         )
     }
 

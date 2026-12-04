@@ -101,11 +101,64 @@
         android:progressTint="@color/accent"
         android:visibility="gone" />
 
-    <WebView
-        android:id="@+id/webView"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1">
+
+        <WebView
+            android:id="@+id/webView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <LinearLayout
+            android:id="@+id/examContent"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <LinearLayout style="@style/FormGroup">
+                <LinearLayout
+                    android:id="@+id/examTermRow"
+                    style="@style/FormRow"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground">
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:text="@string/exam_term" />
+
+                    <TextView
+                        android:id="@+id/examTermValue"
+                        style="@style/FormRowValue" />
+
+                    <TextView style="@style/FormRowChevron" />
+                </LinearLayout>
+
+                <View
+                    android:id="@+id/examTermDivider"
+                    style="@style/FormDivider"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/examExpectedTermRow"
+                    style="@style/FormRow"
+                    android:visibility="gone">
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:text="@string/exam_schedule_term" />
+
+                    <TextView
+                        android:id="@+id/examExpectedTermValue"
+                        style="@style/FormRowValue" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- 底部操作栏：避让系统手势条，明确高亮导入主按钮 -->
     <LinearLayout
@@ -123,7 +176,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:gravity="end|center_vertical"
             android:orientation="horizontal"
             android:paddingStart="16dp"
             android:paddingTop="10dp"

@@ -2,6 +2,7 @@ package com.zhusijiao.app.ui.eams
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -28,9 +29,12 @@ import androidx.core.view.WindowInsetsCompat
 import com.zhusijiao.app.AppConfig
 import com.zhusijiao.app.R
 import com.zhusijiao.app.databinding.ActivityEamsWebBinding
+import com.zhusijiao.app.domain.EamsTerm
+import com.zhusijiao.app.ui.common.ActionSheet
 import com.zhusijiao.app.ui.common.BaseActivity
 import com.zhusijiao.app.util.Rpx
 import com.zhusijiao.app.util.Ui
+import org.json.JSONObject
 
 /**
  * 教务系统 WebView 导入页。
@@ -41,6 +45,19 @@ class EamsWebActivity : BaseActivity() {
 
     private lateinit var binding: ActivityEamsWebBinding
     private var delivered = false
+    private val examMode by lazy { intent.getBooleanExtra(EXTRA_EXAMS, false) }
+    private val expectedExamTerm by lazy {
+        intent.getStringExtra(EXTRA_EXAM_TERM)?.let { raw ->
+            runCatching { EamsTerm.fromJson(JSONObject(raw)) }.getOrNull()
+        }
+    }
+    private var examTerms: List<EamsTerm> = emptyList()
+    private var examTerm: EamsTerm? = null
+    private var examSelection: String? = null
+    private var examPageReady = false
+    private var examBusy = false
+    private var examToken = 0
+    private var examTimeout: Runnable? = null
     // 默认手机模式：多数教务系统对手机 UA 也能正常出课表，且手机版更贴合竖屏；
     // 排版异常时再点右上角切到电脑模式。
     private var desktopMode = false
@@ -55,7 +72,8 @@ class EamsWebActivity : BaseActivity() {
     }
 
     private val exportScript: String by lazy {
-        assets.open("eams-export.js").bufferedReader().use { it.readText() }
+        val script = assets.open("eams-export.js").bufferedReader().use { it.readText() }
+        if (examMode) "window.ZSJExamMode = true;\n$script" else script
     }
 
     private val allowedSuffix: String by lazy {
@@ -79,6 +97,12 @@ class EamsWebActivity : BaseActivity() {
         }
         binding.header.addAction(modeToggle)
         binding.importActionBtn.setOnClickListener { manualRun() }
+        if (examMode) {
+            examSelection = savedInstanceState?.getString(STATE_EXAM_SELECTION)
+            binding.header.setTitle(getString(R.string.exam_import))
+            binding.step3.setText(R.string.exam_web_step)
+            binding.examTermRow.setOnClickListener { showExamTerms() }
+        }
 
         // 底部操作栏避让系统手势导航条
         ViewCompat.setOnApplyWindowInsetsListener(binding.bottomBar) { v, insets ->
@@ -94,6 +118,7 @@ class EamsWebActivity : BaseActivity() {
 
         setupWebView()
         binding.webView.loadUrl(AppConfig.EAMS_PORTAL_URL)
+        if (examMode) renderExamMode()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -125,14 +150,29 @@ class EamsWebActivity : BaseActivity() {
         }
 
         // JS 桥只在这里注入一次；来源可信性改在 Bridge 每个方法里按当前地址校验。
-        binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
+        if (!examMode) binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
 
         binding.webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (examMode) {
+                    cancelExamRequest()
+                    examTerms = emptyList()
+                    examTerm = null
+                    examPageReady = false
+                    renderExamMode()
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 updateStepIndicator(url.orEmpty())
                 if (desktopMode) view?.let { injectDesktopViewportFix(it) }
-                if (url != null && hostAllowed(url)) view?.evaluateJavascript(exportScript, null)
+                if (!examMode && url != null && hostAllowed(url)) view?.evaluateJavascript(exportScript, null)
+                if (examMode && url == view?.url && isExamPage(url.orEmpty()) && !examPageReady) {
+                    examPageReady = true
+                    requestExamData()
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = false
@@ -148,6 +188,7 @@ class EamsWebActivity : BaseActivity() {
         }
         binding.webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (examMode && (examBusy || examTerm != null)) return
                 binding.progress.progress = newProgress
                 binding.progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
@@ -193,10 +234,10 @@ class EamsWebActivity : BaseActivity() {
             when (activeStep) {
                 1 -> R.string.eams_guide_step_1
                 2 -> R.string.eams_guide_step_2
-                else -> R.string.eams_guide_step_3
+                else -> if (examMode) R.string.exam_web_step else R.string.eams_guide_step_3
             }
         )
-        binding.importActionBtn.alpha = if (inEams) 1f else 0.72f
+        if (!examMode) binding.importActionBtn.alpha = if (inEams) 1f else 0.72f
     }
 
     private fun hostAllowed(url: String): Boolean {
@@ -214,6 +255,10 @@ class EamsWebActivity : BaseActivity() {
             Ui.toastError(this, getString(R.string.eams_untrusted_page))
             return
         }
+        if (examMode) {
+            requestExamData(examTerm)
+            return
+        }
         binding.webView.evaluateJavascript("!!(window.ZSJExport && window.ZSJExport.run)") { ready ->
             if (ready == "true") {
                 binding.webView.evaluateJavascript("window.ZSJExport.run()", null)
@@ -223,6 +268,132 @@ class EamsWebActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    private fun isExamPage(url: String): Boolean = hostAllowed(url) && Uri.parse(url).pathSegments.contains("eams")
+
+    private fun renderExamMode() {
+        val term = examTerm
+        val expected = expectedExamTerm
+        val ready = term != null
+        val mismatch = term != null && expected != null && !expected.matches(term)
+        binding.examContent.visibility = if (ready) View.VISIBLE else View.GONE
+        // 学期页覆盖在登录页上，保留 WebView 供同源取数。
+        binding.webView.visibility = if (ready) View.INVISIBLE else View.VISIBLE
+        binding.stepBar.visibility = if (ready) View.GONE else View.VISIBLE
+        binding.guide.visibility = if (ready || examPageReady) View.GONE else View.VISIBLE
+        modeToggle.visibility = if (ready) View.GONE else View.VISIBLE
+        binding.examTermRow.isEnabled = ready && !examBusy
+        binding.examTermValue.text = term?.label.orEmpty()
+        val expectedVisibility = if (mismatch) View.VISIBLE else View.GONE
+        binding.examExpectedTermRow.visibility = expectedVisibility
+        binding.examTermDivider.visibility = expectedVisibility
+        if (mismatch && expected != null) {
+            binding.examExpectedTermValue.text = examTerms.find { it.matches(expected) }?.label
+                ?: expected.label.ifBlank { getString(R.string.exam_term_id, expected.semesterId) }
+        }
+        binding.importActionBtn.isEnabled = examPageReady && !examBusy && !mismatch
+        binding.importActionBtn.setText(when {
+            examBusy && ready -> R.string.exam_loading
+            examBusy -> R.string.exam_terms_loading
+            mismatch -> R.string.exam_wrong_term
+            ready -> R.string.exam_import
+            examPageReady -> R.string.common_retry
+            else -> R.string.exam_import
+        })
+        binding.progress.isIndeterminate = examBusy
+        binding.progress.visibility = if (examBusy || (!ready && binding.webView.progress in 1..99)) View.VISIBLE else View.GONE
+    }
+
+    private fun showExamTerms() {
+        val selected = examTerm ?: return
+        ActionSheet(this, getString(R.string.exam_term), examTerms.map { term ->
+            ActionSheet.Item(term.label, R.drawable.ic_calendar, selected = term.matches(selected)) {
+                examTerm = term
+                examSelection = term.semesterId
+                renderExamMode()
+            }
+        }).show()
+    }
+
+    private fun requestExamData(term: EamsTerm? = null) {
+        val page = binding.webView.url.orEmpty()
+        if (examBusy || !isExamPage(page) || (term != null && expectedExamTerm?.matches(term) == false)) return
+        val token = ++examToken
+        examBusy = true
+        renderExamMode()
+        val timeout = Runnable { finishExamRequest(term, null) }
+        examTimeout = timeout
+        watchdog.postDelayed(timeout, WATCHDOG_MS)
+        binding.webView.evaluateJavascript("$exportScript\nwindow.ZSJExport.requestExamData($token, ${term?.toJson()});") {
+            pollExamRequest(token, page, term)
+        }
+    }
+
+    private fun pollExamRequest(token: Int, page: String, term: EamsTerm?) {
+        if (token != examToken || isFinishing || isDestroyed || binding.webView.url != page) return
+        val probe = "window.ZSJExamRequest && window.ZSJExamRequest.token === $token ? window.ZSJExamRequest.result : null"
+        binding.webView.evaluateJavascript(probe) { result ->
+            if (token != examToken || isFinishing || isDestroyed || binding.webView.url != page) return@evaluateJavascript
+            if (result.isNullOrBlank() || result == "null") {
+                watchdog.postDelayed({ pollExamRequest(token, page, term) }, EXAM_POLL_MS)
+                return@evaluateJavascript
+            }
+            val data = result.takeIf { it.length <= MAX_BRIDGE_CHARS }
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            finishExamRequest(term, data)
+        }
+    }
+
+    private fun finishExamRequest(term: EamsTerm?, data: JSONObject?) {
+        cancelExamRequest()
+        if (isFinishing || isDestroyed) return
+        val error = data?.optString("error").orEmpty()
+        if (error.isEmpty()) {
+            if (term != null && data != null && EamsTerm.fromJson(data.optJSONObject("term"))?.matches(term) == true &&
+                data.optJSONArray("exams") != null) {
+                deliver(data.toString())
+                return
+            }
+            if (term == null && installExamTerms(data)) return
+        }
+        if (error == "session" && term != null) {
+            examPageReady = false
+            examTerms = emptyList()
+            examTerm = null
+            binding.webView.loadUrl(AppConfig.EAMS_PORTAL_URL)
+        }
+        renderExamMode()
+        Ui.toastError(this, getString(when (error) {
+            "session" -> R.string.exam_session_expired
+            "busy" -> R.string.exam_server_busy
+            else -> if (term == null) R.string.exam_terms_failed else R.string.exam_read_failed
+        }))
+    }
+
+    private fun installExamTerms(data: JSONObject?): Boolean {
+        val list = data?.optJSONArray("terms") ?: return false
+        val terms = (0 until list.length()).mapNotNull { EamsTerm.fromJson(list.optJSONObject(it)) }
+            .distinctBy { it.semesterId }
+        val selected = terms.find { it.semesterId == examSelection }
+            ?: expectedExamTerm?.let { expected -> terms.find { it.matches(expected) } }
+            ?: terms.find { it.semesterId == data.optString("selected") } ?: return false
+        examTerms = terms
+        examTerm = selected
+        renderExamMode()
+        return true
+    }
+
+    private fun cancelExamRequest() {
+        examToken++
+        examBusy = false
+        examTimeout?.let(watchdog::removeCallbacks)
+        examTimeout = null
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (examMode) outState.putString(STATE_EXAM_SELECTION, examTerm?.semesterId ?: examSelection)
+        super.onSaveInstanceState(outState)
     }
 
     private fun headerAction(text: String): TextView = TextView(this).apply {
@@ -276,7 +447,8 @@ class EamsWebActivity : BaseActivity() {
     }
 
     private fun handleBack() {
-        if (binding.webView.canGoBack()) binding.webView.goBack() else finish()
+        if ((examMode && examTerm != null) || !binding.webView.canGoBack()) finish()
+        else binding.webView.goBack()
     }
 
     private fun deliver(json: String) {
@@ -301,7 +473,7 @@ class EamsWebActivity : BaseActivity() {
         @JavascriptInterface
         fun onSchedule(json: String) {
             runOnUiThread {
-                if (!currentPageTrusted()) return@runOnUiThread
+                if (examMode || !currentPageTrusted()) return@runOnUiThread
                 cancelWatchdog()
                 when {
                     json.isBlank() -> Ui.alert(
@@ -346,6 +518,7 @@ class EamsWebActivity : BaseActivity() {
 
     override fun onDestroy() {
         cancelWatchdog()
+        cancelExamRequest()
         binding.webView.apply {
             stopLoading()
             (parent as? ViewGroup)?.removeView(this)
@@ -356,6 +529,10 @@ class EamsWebActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_JSON = "json"
+        const val EXTRA_EXAMS = "exams"
+        const val EXTRA_EXAM_TERM = "examTerm"
+        private const val STATE_EXAM_SELECTION = "examSelection"
+        private const val EXAM_POLL_MS = 250L
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
         private const val MAX_BRIDGE_CHARS = 1_800_000

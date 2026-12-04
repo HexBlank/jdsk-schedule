@@ -44,6 +44,9 @@ import com.zhusijiao.app.domain.Leave
 import com.zhusijiao.app.domain.Leaves
 import com.zhusijiao.app.domain.DayMakeup
 import com.zhusijiao.app.domain.DateUtils
+import com.zhusijiao.app.domain.EamsExam
+import com.zhusijiao.app.domain.examDisplayWeeks
+import com.zhusijiao.app.domain.exams
 import com.zhusijiao.app.domain.PersonalEvent
 import com.zhusijiao.app.domain.Schedule
 import com.zhusijiao.app.domain.ScheduleTime
@@ -143,6 +146,8 @@ class TimetableView @JvmOverloads constructor(
 
     /** 点击日程块：查看/编辑/删除。 */
     var onEventClick: ((EventClick) -> Unit)? = null
+    var onExamClick: ((EamsExam) -> Unit)? = null
+    private var displayWeekCount = 1
 
     /** 点击或长按空格子：在该时段新建日程，参数为 (周次, 星期, 节次)。 */
     var onEmptySlotClick: ((week: Int, day: Int, section: Int) -> Unit)? = null
@@ -247,17 +252,30 @@ class TimetableView @JvmOverloads constructor(
         val makeup: DayMakeup? = null,
         val madeUpNote: String? = null,
         val event: PersonalEvent? = null,
+        val exam: EamsExam? = null,
         /** 这节课落在请假时段内：课照常开，只是我不去。 */
         val leave: Leave? = null,
         /** 情侣周视图里块属于谁：[OWNER_ME] / [OWNER_PARTNER]；单人课表恒为 [OWNER_ME]。 */
         val owner: Int = OWNER_ME,
         /** 「是哪一门」的身份色：新版状态样式里停课块、日程块都按它上色（见 [BlockStyles]）。 */
-        val tone: Int = background
+        val tone: Int = background,
+        /** 单行精确时间等副信息（如考试起止时间），强制单行显示避免断行和节次误导。 */
+        val singleLineSub: String = "",
+        /** 卡片固定底栏第一段（如考试地点），不限 2 行优先保证完整显示。 */
+        val footerPlace: String = "",
+        /** 卡片固定底栏第二段（如座位号），独立成行加粗展示。 */
+        val footerHighlight: String = ""
     ) {
         var left = 0f; var top = 0f; var right = 0f; var bottom = 0f
         var nameLayout: StaticLayout? = null
         var teacherLayout: StaticLayout? = null
         var placeLayout: StaticLayout? = null
+        var singleLineSubText: String = ""
+        var singleLineSubSize: Float = 0f
+        var footerPlaceLayout: StaticLayout? = null
+        var footerHighlightLayout: StaticLayout? = null
+        var footerDividerY: Float = 0f
+        var footerContentY: Float = 0f
         var badgeWidth = 0f
         /** 同格分栏时本块所在的栏（0 起，从左到右）与该格的总栏数（1 表示独占整格）。 */
         var column = 0
@@ -292,6 +310,9 @@ class TimetableView @JvmOverloads constructor(
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
     private val teacherPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val placePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val singleSubPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val footerPlacePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val footerHighlightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // 分栏块（同格冲突时左右等分）专用画笔：字号降一档。
@@ -300,6 +321,8 @@ class TimetableView @JvmOverloads constructor(
     private val splitNamePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
     private val splitTeacherPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val splitPlacePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val splitFooterPlacePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val splitFooterHighlightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
 
     private val c = { id: Int -> ContextCompat.getColor(context, id) }
     private val colBgWhite = c(R.color.surface)
@@ -452,6 +475,8 @@ class TimetableView @JvmOverloads constructor(
         cancelStateEffects()
         cancelIntro()
         this.schedule = schedule
+        val exams = if (onExamClick != null) schedule?.exams.orEmpty() else emptyList()
+        displayWeekCount = if (onExamClick != null) schedule?.examDisplayWeeks ?: 1 else schedule?.totalWeeks ?: 1
         this.events = events
         this.leaves = leaves
         weekendDisplayMode = weekendMode
@@ -466,14 +491,14 @@ class TimetableView @JvmOverloads constructor(
             schedule.courses + schedule.adjustments.map { it.courseSnapshot },
             schedule.courseColors
         )
-        sectionsList = visibleSections(schedule, events).let { mine ->
+        sectionsList = visibleSections(schedule, events, exams).let { mine ->
             // 情侣周视图按两个人里用到的最多节次显示
             val partner = couple?.partner?.let { visibleSections(it) }
             if (partner != null && partner.size > mine.size) partner else mine
         }
-        currentWeekNumber = DateUtils.currentWeek(schedule.semesterStart, schedule.totalWeeks)
+        currentWeekNumber = DateUtils.currentWeek(schedule.semesterStart, displayWeekCount)
         if (jumpToCurrent) week = currentWeekNumber
-        week = week.coerceIn(1, max(1, schedule.totalWeeks))
+        week = week.coerceIn(1, max(1, displayWeekCount))
         dayCount = dayCountFor(week)
         dense = dayCount > WEEKDAY_COUNT
         val fresh = renderFor(week)
@@ -555,7 +580,7 @@ class TimetableView @JvmOverloads constructor(
         if (schedule == null) return false
         val render = renderFor(week)
         val candidates = render.blocks.filter { b ->
-            !b.buried && b.col == day && b.holiday == null && b.madeUpNote == null && b.leave == null &&
+            !b.buried && b.exam == null && b.col == day && b.holiday == null && b.madeUpNote == null && b.leave == null &&
                 b.occurrence != Occurrence.MOVED_OUT &&
                 if (isEvent) b.event?.title?.trim() == title else b.event == null && b.course.name.trim() == title
         }
@@ -571,7 +596,7 @@ class TimetableView @JvmOverloads constructor(
         if (schedule == null) return false
         val render = renderFor(week)
         val candidates = render.blocks.filter { b ->
-            !b.buried && b.col == day &&
+            !b.buried && b.exam == null && b.col == day &&
                 if (isEvent) b.event?.title?.trim() == title else b.event == null && b.course.name.trim() == title
         }
         val hit = candidates.firstOrNull { it.startSection == startSection } ?: candidates.firstOrNull() ?: return false
@@ -586,8 +611,8 @@ class TimetableView @JvmOverloads constructor(
     }
 
     fun goToWeek(target: Int) {
-        val s = schedule ?: return
-        val clamped = target.coerceIn(1, max(1, s.totalWeeks))
+        if (schedule == null) return
+        val clamped = target.coerceIn(1, max(1, displayWeekCount))
         if (clamped == week) return
         jumpTo(clamped)
     }
@@ -597,8 +622,8 @@ class TimetableView @JvmOverloads constructor(
     }
 
     fun nextWeek() {
-        val s = schedule ?: return
-        if (week < s.totalWeeks) jumpTo(week + 1) else edgeBounce(1)
+        if (schedule == null) return
+        if (week < displayWeekCount) jumpTo(week + 1) else edgeBounce(1)
     }
 
     // ===== 分页动画 =====
@@ -715,9 +740,9 @@ class TimetableView @JvmOverloads constructor(
     }
 
     private fun notifyWeek() {
-        val s = schedule ?: return
+        if (schedule == null) return
         pendingSlot?.let { if (it[0] != week) pendingSlot = null }
-        onWeekChanged?.invoke(week, week <= 1, week >= s.totalWeeks)
+        onWeekChanged?.invoke(week, week <= 1, week >= displayWeekCount)
         // 页头文字跟随的是「露出更多的那一页」，可能还不是刚提交的这一周
         dispatchPageScroll()
         accessibilityHelper.invalidateRoot()
@@ -758,6 +783,11 @@ class TimetableView @JvmOverloads constructor(
 
     /** 第 [w] 周显示几列：两个人任何一方周末有安排就展开。 */
     private fun dayCountFor(w: Int): Int {
+        val base = schedule
+        if (onExamClick != null && base != null && base.exams.isNotEmpty()) {
+            val weekend = DateUtils.datesForWeek(base.semesterStart, w).drop(WEEKDAY_COUNT).map { it.iso }
+            if (base.exams.any { it.date in weekend }) return WeekendDisplay.FULL_WEEK_COUNT
+        }
         val mine = mineFor()?.let { WeekendDisplay.dayCount(it, w, weekendDisplayMode, events) } ?: WEEKDAY_COUNT
         val partner = partnerFor(w)?.let { (p, pw) -> WeekendDisplay.dayCount(p, pw, weekendDisplayMode) } ?: WEEKDAY_COUNT
         return max(mine, partner)
@@ -779,6 +809,7 @@ class TimetableView @JvmOverloads constructor(
                 else paletteMap[course.name] ?: ScheduleView.COURSE_PALETTES[0]
             }
             addEventBlocks(r, w, layer)
+            if (onExamClick != null) addExamBlocks(r, mine.exams, w)
         }
         val partner = partnerFor(w)
         if (partner != null && layer != null) {
@@ -789,7 +820,7 @@ class TimetableView @JvmOverloads constructor(
         }
         // 「已上」起算时刻：块所在列的日期 + 末节下课时间（补课块在目标日，所以按列取日期）
         r.blocks.forEach { b ->
-            if (b.event != null || b.ghosted) return@forEach
+            if (b.event != null || b.exam != null || b.ghosted) return@forEach
             val endTime = sectionsList.find { it.number == b.startSection + b.span - 1 }?.endTime
             b.finishedAt = ScheduleTime.finishedAtMillis(r.dates.getOrNull(b.col - 1)?.iso, endTime) ?: Long.MAX_VALUE
         }
@@ -1002,6 +1033,43 @@ class TimetableView @JvmOverloads constructor(
         }
     }
 
+    private fun addExamBlocks(render: WeekRender, exams: List<EamsExam>, week: Int) {
+        val manualColors = schedule?.courseColors.orEmpty()
+        val fallbackBg = c(R.color.danger)
+        for (exam in exams) {
+            val column = render.dates.indexOfFirst { it.iso == exam.date } + 1
+            if (column == 0) continue
+            val span = ScheduleTime.sectionSpanFor(exam.startTime, exam.endTime, sectionsList)
+            val seat = exam.seat.takeIf { it.isNotBlank() }?.let { context.getString(R.string.exam_seat, it) }.orEmpty()
+            val palette = paletteMap[exam.courseName] ?: ScheduleView.manualPalette(manualColors[exam.courseName])
+            val bg = palette?.background ?: fallbackBg
+            val fg = palette?.foreground ?: Color.WHITE
+            render.blocks += Block(
+                course = Course(
+                    name = exam.courseName,
+                    teacher = "",
+                    position = exam.position,
+                    day = column,
+                    startSection = span.first,
+                    endSection = span.last,
+                    weeks = listOf(week)
+                ),
+                background = bg,
+                foreground = fg,
+                badge = context.getString(R.string.exam_badge),
+                compact = span.first == span.last,
+                col = column,
+                startSection = span.first,
+                span = span.last - span.first + 1,
+                exam = exam,
+                tone = bg,
+                singleLineSub = "${exam.startTime}-${exam.endTime}",
+                footerPlace = exam.position,
+                footerHighlight = seat
+            )
+        }
+    }
+
     private fun blend(color: Int, toward: Int, amount: Float): Int {
         fun mix(shift: Int) = ((color shr shift and 0xff) * (1f - amount) + (toward shr shift and 0xff) * amount)
             .roundToInt().coerceIn(0, 255)
@@ -1128,12 +1196,17 @@ class TimetableView @JvmOverloads constructor(
         teacherPaint.textSize = rpx((if (dense) 17.5f else 19.5f) * scale)
         // 次行 2（教师名或日程地点）略小一档形成清晰层级
         placePaint.textSize = rpx((if (dense) 15.5f else 17f) * scale)
+        // 卡片固定底栏（考试地点与座位号）
+        footerPlacePaint.textSize = rpx((if (dense) 16.5f else 18f) * scale)
+        footerHighlightPaint.textSize = rpx((if (dense) 17f else 18.5f) * scale)
         badgePaint.textSize = rpx(BADGE_TEXT_RPX * scale)
         // 分栏块最多只有半格宽，字号统一降到七列档；七列本就窄，再乘一档收缩系数
         val splitScale = scale * if (dense) SPLIT_DENSE_SCALE else 1f
         splitNamePaint.textSize = rpx(21f * splitScale)
         splitTeacherPaint.textSize = rpx(17f * splitScale)
         splitPlacePaint.textSize = rpx(15f * splitScale)
+        splitFooterPlacePaint.textSize = rpx(15.5f * splitScale)
+        splitFooterHighlightPaint.textSize = rpx(16f * splitScale)
 
         assignColumns(render.blocks)
         val margin = blockMarginPx()
@@ -1162,26 +1235,108 @@ class TimetableView @JvmOverloads constructor(
                 0f
             }
             val badgeUsed = if (b.badgeWidth > 0f) badgeHeightPx() + rpx(5f) else 0f
-            var availH = (b.bottom - b.top) - padTop * 2f - badgeUsed
+            val innerH = (b.bottom - b.top) - padTop * 2f
+            val currentNamePaint = if (split) splitNamePaint else namePaint
+
+            // 1. 若启用固定底栏（考试时间、地点与座位号）：自底向上优先排满底栏，同排卡片底栏水平对齐
+            b.footerPlaceLayout = null
+            b.footerHighlightLayout = null
+            b.footerDividerY = 0f
+            b.footerContentY = 0f
+            b.singleLineSubText = ""
+            b.singleLineSubSize = 0f
+
+            val hasFooter = b.singleLineSub.isNotBlank() || b.footerPlace.isNotBlank() || b.footerHighlight.isNotBlank()
+            var footerTotalH = 0f
+            if (hasFooter) {
+                val fPlacePaint = if (split) splitFooterPlacePaint else footerPlacePaint
+                val fHighPaint = if (split) splitFooterHighlightPaint else footerHighlightPaint
+                val minNameH = buildLayout(b.course.name, currentNamePaint, contentWidth, 1, 1.15f).height.toFloat()
+                val dividerPadTop = rpx(3f)
+                val dividerThickness = max(1f, rpx(1.2f))
+                val dividerPadBottom = rpx(3.5f)
+                val dividerTotal = dividerPadTop + dividerThickness + dividerPadBottom
+                val itemGap = rpx(2f)
+                // 底栏最大可用高度：至少给顶部角标和 1 行课程名留出空间
+                var footerAvailH = max(0f, innerH - badgeUsed - minNameH - dividerTotal)
+
+                val highLayout = if (b.footerHighlight.isNotBlank() && footerAvailH > rpx(14f)) {
+                    fitLayout(b.footerHighlight, fHighPaint, contentWidth, 2, 1.12f, footerAvailH).also {
+                        footerAvailH -= it.height
+                    }
+                } else null
+
+                var timeH = 0f
+                if (b.singleLineSub.isNotBlank()) {
+                    val baseSize = rpx((if (dense) 16.5f else 18f) * (if (split) splitScale else scale))
+                    singleSubPaint.textSize = baseSize
+                    val measured = singleSubPaint.measureText(b.singleLineSub)
+                    val fittedSize = if (measured > contentWidth && measured > 0f) {
+                        max(rpx(11.5f), baseSize * (contentWidth / measured) * 0.99f)
+                    } else {
+                        baseSize
+                    }
+                    singleSubPaint.textSize = fittedSize
+                    val fm = singleSubPaint.fontMetrics
+                    val needed = (fm.descent - fm.ascent) + (if (highLayout != null) itemGap else 0f)
+                    if (footerAvailH >= needed) {
+                        b.singleLineSubText = b.singleLineSub
+                        b.singleLineSubSize = fittedSize
+                        timeH = fm.descent - fm.ascent
+                        footerAvailH -= needed
+                    }
+                }
+
+                val placeGap = (if (highLayout != null) itemGap else 0f) + (if (timeH > 0f) itemGap else 0f) -
+                    (if (highLayout != null && timeH > 0f) itemGap else 0f)
+                val placeLayout = if (b.footerPlace.isNotBlank() && footerAvailH - placeGap > rpx(14f)) {
+                    // 允许最多 8 行自动换行，2 行不够排 3 行、3 行不够排 4 行，保证楼栋门牌号完整显示
+                    fitLayout(b.footerPlace, fPlacePaint, contentWidth, 8, 1.12f, footerAvailH - placeGap)
+                } else null
+
+                if (timeH > 0f || placeLayout != null || highLayout != null) {
+                    var contentH = 0f
+                    if (timeH > 0f) contentH += timeH
+                    if (placeLayout != null) {
+                        if (contentH > 0f) contentH += itemGap
+                        contentH += placeLayout.height
+                    }
+                    if (highLayout != null) {
+                        if (contentH > 0f) contentH += itemGap
+                        contentH += highLayout.height
+                    }
+                    footerTotalH = dividerTotal + contentH
+                    b.footerPlaceLayout = placeLayout
+                    b.footerHighlightLayout = highLayout
+                    b.footerContentY = b.bottom - padTop - contentH
+                    b.footerDividerY = b.footerContentY - dividerPadBottom - dividerThickness
+                }
+            }
+
+            var availH = innerH - badgeUsed - footerTotalH
+
             val nameLayout = fitLayout(
                 b.course.name,
-                if (split) splitNamePaint else namePaint,
+                currentNamePaint,
                 contentWidth,
                 if (b.compact) 2 else 4,
-                1.18f,
-                availH
+                1.16f,
+                max(1f, availH)
             )
             b.nameLayout = nameLayout
             availH -= nameLayout.height
 
             // 块内信息优先级重排：
+            // - 启用固定底栏的卡片（如考试）：地点与座位号已在底栏固定展示，主区不再重复排 teacher/position
             // - 普通课：课程名 → 教室地点（@开头，优先保证不截断）→ 教师（按外观开关决定）
             // - 调课/已调出等带 displayNote：课程名 → 去向摘要
             // - 自定义日程：标题 → 自定义时间（若有）→ 地点
-            val isEvent = b.event != null
             val primarySub: String
             val secondarySub: String
-            if (isEvent) {
+            if (hasFooter || b.exam != null) {
+                primarySub = ""
+                secondarySub = ""
+            } else if (b.event != null) {
                 primarySub = b.course.teacher
                 secondarySub = b.course.position
             } else if (b.displayNote != null) {
@@ -1702,6 +1857,28 @@ class TimetableView @JvmOverloads constructor(
             (if (split) splitPlacePaint else placePaint).color = withAlpha(foreground, 0.72f)
             canvas.save(); canvas.translate(contentLeft, y); it.draw(canvas); canvas.restore()
         }
+        if (b.singleLineSubText.isNotEmpty() || b.footerPlaceLayout != null || b.footerHighlightLayout != null) {
+            fillPaint.color = withAlpha(foreground, 0.16f)
+            canvas.drawRect(contentLeft, b.footerDividerY, b.right - padH, b.footerDividerY + max(1f, rpx(1.2f)), fillPaint)
+            val itemGap = rpx(2f)
+            var fy = b.footerContentY
+            if (b.singleLineSubText.isNotEmpty()) {
+                singleSubPaint.textSize = b.singleLineSubSize
+                singleSubPaint.color = withAlpha(foreground, 0.92f)
+                val fm = singleSubPaint.fontMetrics
+                canvas.drawText(b.singleLineSubText, contentLeft, fy - fm.ascent, singleSubPaint)
+                fy += (fm.descent - fm.ascent) + itemGap
+            }
+            b.footerPlaceLayout?.let {
+                (if (split) splitFooterPlacePaint else footerPlacePaint).color = withAlpha(foreground, 0.86f)
+                canvas.save(); canvas.translate(contentLeft, fy); it.draw(canvas); canvas.restore()
+                fy += it.height + itemGap
+            }
+            b.footerHighlightLayout?.let {
+                (if (split) splitFooterHighlightPaint else footerHighlightPaint).color = foreground
+                canvas.save(); canvas.translate(contentLeft, fy); it.draw(canvas); canvas.restore()
+            }
+        }
         canvas.restore()
 
     }
@@ -2038,14 +2215,14 @@ class TimetableView @JvmOverloads constructor(
      * [raw] 是手指要求的平移量（相对当前页）；越过翻页阈值时轻震一下，告诉用户「松手就翻」。
      */
     private fun dragTo(raw: Float) {
-        val s = schedule ?: return
+        if (schedule == null) return
         val w = width.toFloat()
         val neighbor = when {
             raw < 0 -> week + 1
             raw > 0 -> week - 1
             else -> week
         }
-        val inRange = neighbor in 1..s.totalWeeks && neighbor != week
+        val inRange = neighbor in 1..displayWeekCount && neighbor != week
         pageOffset = if (inRange) raw.coerceIn(-w, w) else Motion.rubberBand(raw, w * EDGE_PULL_FRACTION)
         secondaryWeek = if (inRange) neighbor else null
         val beyond = inRange && abs(pageOffset - restOffsetOf(anchorWeek)) >= commitDistance()
@@ -2140,6 +2317,12 @@ class TimetableView @JvmOverloads constructor(
     }
 
     private fun openBlock(render: WeekRender, hit: Block, sink: ((CourseClick) -> Unit)? = null) {
+        hit.exam?.let {
+            if (sink == null) {
+                onExamClick?.invoke(it)
+                return
+            }
+        }
         hit.event?.let { event ->
             // 长按（sink 非空）只对课程块有效，日程的编辑/删除在详情抽屉里
             if (sink != null) return
@@ -2193,6 +2376,13 @@ class TimetableView @JvmOverloads constructor(
     }
 
     private fun blockDescription(block: Block): String {
+        block.exam?.let { exam ->
+            val seat = exam.seat.takeIf { it.isNotBlank() }?.let { context.getString(R.string.exam_seat, it) }
+            return listOfNotNull(
+                context.getString(R.string.exam_badge), exam.courseName, exam.date, exam.timeText,
+                exam.position.takeIf { it.isNotBlank() }, seat
+            ).joinToString("，")
+        }
         block.event?.let { event ->
             val time = event.timeText(sectionsList)?.let { "，$it" }.orEmpty()
             val place = event.position.takeIf { it.isNotBlank() }?.let { "，地点$it" }.orEmpty()
@@ -2297,13 +2487,15 @@ class TimetableView @JvmOverloads constructor(
          */
         fun visibleSections(
             schedule: Schedule,
-            events: List<PersonalEvent> = emptyList()
+            events: List<PersonalEvent> = emptyList(),
+            exams: List<EamsExam> = emptyList()
         ): List<TimeSlot> {
             val slots = ScheduleTime.slotsOf(schedule.timeSlots)
             val lastUsed = maxOf(
                 schedule.courses.maxOfOrNull { it.endSection } ?: 0,
                 schedule.adjustments.maxOfOrNull { it.targetEndSection } ?: 0,
-                events.maxOfOrNull { it.endSection } ?: 0
+                events.maxOfOrNull { it.endSection } ?: 0,
+                exams.maxOfOrNull { ScheduleTime.sectionSpanFor(it.startTime, it.endTime, slots).last } ?: 0
             )
             val count = minOf(slots.size, maxOf(MIN_SECTIONS, lastUsed))
             return slots.take(count)

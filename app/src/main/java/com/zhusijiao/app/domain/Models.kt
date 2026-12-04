@@ -210,7 +210,9 @@ data class Schedule(
     val holidays: List<DayHoliday> = emptyList(),
     val makeups: List<DayMakeup> = emptyList(),
     /** 手动指定的课程颜色（课程名 → #RRGGBB），优先于自动配色；随课表同步给加入的同学。 */
-    val courseColors: Map<String, String> = emptyMap()
+    val courseColors: Map<String, String> = emptyMap(),
+    val eamsTerm: EamsTerm? = null,
+    val examSnapshot: EamsExamSnapshot? = null
 ) {
     val isOwner: Boolean get() = role == "owner"
 
@@ -382,7 +384,8 @@ data class ParsedSchedule(
     val courses: List<Course>,
     val format: String = "zhusijiao-schedule",
     val version: Int = 1,
-    val school: String = ""
+    val school: String = "",
+    val eamsTerm: EamsTerm? = null
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("format", format)

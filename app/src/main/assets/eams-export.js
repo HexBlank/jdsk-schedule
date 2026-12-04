@@ -22,7 +22,7 @@
 
   function baseUrl() {
     var url = new URL(window.location.href);
-    var index = url.pathname.indexOf('/eams/');
+    var index = url.pathname.search(/\/eams(?:\/|$)/);
     return index >= 0 ? url.origin + url.pathname.slice(0, index) : url.origin;
   }
 
@@ -174,6 +174,23 @@
     return { courses: merge(raw), totalWeeks: endWeek };
   }
 
+  function eamsDocument(action) {
+    function matches(doc) {
+      return doc && doc.location.origin === location.origin && doc.location.pathname.endsWith('/eams/' + action);
+    }
+    if (matches(document)) return document;
+    try {
+      var frame = document.getElementById('iframeMain');
+      var doc = frame && frame.contentDocument;
+      return matches(doc) ? doc : null;
+    } catch (_) { return null; }
+  }
+
+  function calendarTerm(source) {
+    var match = source.match(/semesterCalendar\s*\(\s*\{[^}]*\bvalue\s*:\s*["'](\d+)["']/);
+    return match ? match[1] : '';
+  }
+
   function semesterFrom(html) {
     // 学期 id 提取（按可靠性排序，全部失败返回 null）：
     // ① 页面学期下拉框中被选中的项 ② 隐藏域 ③ 当前页 URL 参数
@@ -191,23 +208,154 @@
     if (hidden) return hidden[1];
     var fromUrl = (window.location.search || '').match(/[?&]semester\.id=(\d+)/);
     if (fromUrl) return fromUrl[1];
-    var calendar = html.match(/semesterCalendar\(\{[^}]*?value:\s*"(\d+)"/);
-    if (calendar) return calendar[1];
+    var calendar = calendarTerm(html);
+    if (calendar) return calendar;
     var cookie = (document.cookie || '').match(/semester\.id=(\d+)/);
     if (cookie) return cookie[1];
     return null;
   }
 
   function studentInfo() {
-    var htmlPromise;
-    if (/courseTableForStd\.action/.test(location.href)) htmlPromise = Promise.resolve(document.documentElement.outerHTML);
-    else htmlPromise = fetch(eamsPath('/courseTableForStd.action'), { credentials: 'include' }).then(function (r) { return r.text(); });
+    var live = eamsDocument('courseTableForStd.action');
+    var htmlPromise = live ? Promise.resolve(live.documentElement.outerHTML) :
+      fetch(eamsPath('/courseTableForStd.action'), { credentials: 'include' }).then(function (r) { return r.text(); });
     return htmlPromise.then(function (html) {
       var ids = []; var reId = /addInput\(form,"ids","(\d+)"\)/g; var im;
       while ((im = reId.exec(html)) !== null) ids.push(im[1]);
-      var semesterId = semesterFrom(html);
+      var doc = live || new DOMParser().parseFromString(html, 'text/html');
+      var termInput = live && live.querySelector('[name="semester.id"]');
+      var semesterId = termInput && /^\d+$/.test(termInput.value) ? termInput.value : semesterFrom(html);
       if (!ids.length || !semesterId) throw new Error('没读到学生或学期信息（可能还没登录）');
-      return { id: ids[0], semesterId: semesterId };
+      var projectInput = doc.querySelector('[name="project.id"]');
+      var projectId = projectInput && projectInput.value;
+      var label = live && live.querySelector('input[title="学年学期"]');
+      var project = /^\d+$/.test(projectId || '') ? Promise.resolve(projectId) :
+        fetch(eamsPath('/dataQuery.action'), {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+          body: 'dataType=projectId'
+        }).then(function (r) { return r.ok ? r.text() : ''; }).catch(function () { return ''; });
+      return project.then(function (value) {
+        value = value.trim();
+        return {
+          id: ids[0], semesterId: semesterId,
+          term: /^\d+$/.test(value) ? {projectId: value, semesterId: semesterId, label: label ? label.value.trim() : ''} : null
+        };
+      });
+    });
+  }
+
+  // WebVPN 会为 URL 对象补上代理参数。请求与页面使用同一登录会话。
+  async function requestExamHtml(path, params, post, attempt) {
+    var url = new URL(eamsPath(path));
+    var fields = new URLSearchParams(params);
+    var options = {credentials: 'same-origin', cache: 'no-store'};
+    if (post) {
+      options.method = 'POST';
+      options.headers = {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'};
+      options.body = fields.toString();
+    } else if (params) {
+      url.search = fields.toString();
+      options.headers = {'X-Requested-With': 'XMLHttpRequest'};
+    }
+    var response = await fetch(url, options);
+    var received = new URL(response.url);
+    if (received.origin !== location.origin || received.pathname !== url.pathname ||
+        response.status === 401 || response.status === 403) throw new Error('session');
+    var html = await response.text();
+    if (response.status === 429 || html.indexOf('请不要过快点击') !== -1) {
+      if (attempt >= 2) throw new Error('busy');
+      await new Promise(function (resolve) { setTimeout(resolve, 1500 * (attempt + 1)); });
+      return requestExamHtml(path, params, post, attempt + 1);
+    }
+    if (!response.ok) throw new Error('network');
+    return html;
+  }
+
+  async function loadExamTerms() {
+    var html = await requestExamHtml('/stdExamTable.action', null, false, 0);
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var form = doc.getElementById('semesterForm');
+    if (!form || doc.querySelector('input[type="password"]')) throw new Error('session');
+    var tag = form.querySelector('input[id$="Semester"]');
+    var selected = calendarTerm(html);
+    if (!tag || !selected) throw new Error('term');
+    var projectInput = form.elements.namedItem('project.id');
+    var project = projectInput ? projectInput.value.trim() : '';
+    if (!/^\d+$/.test(project)) {
+      project = (await requestExamHtml('/dataQuery.action', {dataType: 'projectId'}, true, 0)).trim();
+    }
+    if (!/^\d+$/.test(project)) throw new Error('term');
+    var calendar = await requestExamHtml('/dataQuery.action', {
+      dataType: 'semesterCalendar', tagId: tag.id, value: selected, empty: 'false'
+    }, true, 0);
+    // 教务返回 JavaScript 对象文本。只提取学期记录，不执行响应中的脚本。
+    var entries = /\{\s*["']?id["']?\s*:\s*["']?(\d+)["']?\s*,\s*["']?schoolYear["']?\s*:\s*["'](\d{4}-\d{4})["']\s*,\s*["']?name["']?\s*:\s*["']([^"']{1,12})["']\s*\}/g;
+    var terms = [];
+    var found;
+    while ((found = entries.exec(calendar)) !== null) {
+      terms.push({projectId: project, semesterId: found[1], label: found[2] + '学年' + found[3] + '学期'});
+    }
+    if (!terms.some(function (term) { return term.semesterId === selected; })) throw new Error('term');
+    return {selected: selected, terms: terms.reverse()};
+  }
+
+  async function loadExams(term) {
+    if (!term || !/^\d+$/.test(term.projectId) || !/^\d+$/.test(term.semesterId)) throw new Error('term');
+    var html = await requestExamHtml('/stdExamTable!examTable.action', {
+      'project.id': term.projectId, 'semester.id': term.semesterId
+    }, false, 0);
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    if (doc.querySelector('input[type="password"]')) throw new Error('session');
+    var echoed = html.match(/_paramstring\s*=\s*['"]([^'"]*)/);
+    var returned = new URLSearchParams(echoed ? echoed[1] : '');
+    if (returned.get('project.id') !== term.projectId || returned.get('semester.id') !== term.semesterId) {
+      throw new Error('term');
+    }
+    return {term: term, exams: parseExamTable(doc)};
+  }
+
+  function parseExamTable(doc) {
+    var fields = ['考试批次', '课程序号', '课程名称', '考试类别', '考试日期', '考试安排', '考试地点', '考场座位号'];
+    var text = function (cell) { return cell ? cell.textContent.trim().replace(/\s+/g, ' ') : ''; };
+    var indices;
+    var table = Array.from(doc.querySelectorAll('table')).find(function (item) {
+      var header = item.tHead && item.tHead.rows[0];
+      if (!header) return false;
+      var names = Array.from(header.cells, text);
+      indices = fields.map(function (name) { return names.indexOf(name); });
+      return indices.every(function (index) { return index >= 0; });
+    });
+    if (!table || !table.tBodies.length) throw new Error('format');
+
+    var exams = [];
+    for (var body of table.tBodies) {
+      for (var row of body.rows) {
+        if (!row.cells.length) continue; // 教务系统用没有单元格的空行表示本学期无考试。
+        if (row.cells.length <= Math.max.apply(null, indices)) throw new Error('format');
+        var values = indices.map(function (index) { return text(row.cells[index]); });
+        var date = values[4];
+        var times = values[5].match(/^((?:[01]\d|2[0-3]):[0-5]\d)\s*[~～–－-]\s*((?:[01]\d|2[0-3]):[0-5]\d)$/);
+        if (!date && !values[5]) continue; // 尚未排定日期的科目不进入课表。
+        if (!values[2] || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !times || times[1] >= times[2]) {
+          throw new Error('format');
+        }
+        exams.push({
+          batch: values[0], courseNumber: values[1], courseName: values[2], category: values[3],
+          date: date, startTime: times[1], endTime: times[2], position: values[6], seat: values[7]
+        });
+      }
+    }
+    return exams;
+  }
+
+  function requestExamData(token, term) {
+    var operation = {token: token, result: null};
+    window.ZSJExamRequest = operation;
+    (term ? loadExams(term) : loadExamTerms()).then(function (result) {
+      operation.result = result;
+    }).catch(function (error) {
+      operation.result = {error: error.message};
     });
   }
 
@@ -318,13 +466,15 @@
     if (button) { button.disabled = true; button.textContent = '正在读取课表…'; }
     bridge('onLog', 'start');
     studentInfo()
-      .then(fetchCourseTable)
-      .then(function (html) {
-        var parsed = parse(html);
+      .then(function (info) {
+        return fetchCourseTable(info).then(function (html) { return {parsed: parse(html), term: info.term}; });
+      })
+      .then(function (result) {
+        var parsed = result.parsed;
         var pkg = {
           format: 'zhusijiao-schedule', version: 1, school: '',
           name: '我的课表', semesterStart: '', totalWeeks: parsed.totalWeeks,
-          timeSlots: TIME_SLOTS, courses: parsed.courses
+          timeSlots: TIME_SLOTS, courses: parsed.courses, eamsTerm: result.term
         };
         var json = JSON.stringify(pkg);
         if (bridge('onSchedule', json)) {
@@ -364,7 +514,7 @@
   }
 
   function installButton() {
-    if (!document.body) return;
+    if (!document.body || window.ZSJExamMode) return;
     var existing = document.getElementById('zsj-export-btn');
     if (existing) { window.ZSJExport.__button = existing; return; }
     var button = document.createElement('button');
@@ -380,6 +530,6 @@
     window.ZSJExport.__button = button;
   }
 
-  window.ZSJExport = { __installed: true, run: run, installButton: installButton, __button: null };
+  window.ZSJExport = { __installed: true, run: run, requestExamData: requestExamData, installButton: installButton, __button: null };
   installButton();
 })();

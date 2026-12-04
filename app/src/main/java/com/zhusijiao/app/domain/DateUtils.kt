@@ -56,6 +56,22 @@ object DateUtils {
     /** 开学日期所在周的周一（YYYY-MM-DD）；导入页用它把用户选的日期规整到第 1 周周一。 */
     fun weekStartOf(semesterStart: String?): String = formatDate(weekAnchor(semesterStart))
 
+    fun isValidLocalDate(value: String): Boolean = strictDate(value) != null
+
+    /** 真实日期所在的教学周，允许超出课程最后一周。 */
+    fun weekOfDate(semesterStart: String, date: String): Int? {
+        if (!isValidLocalDate(semesterStart)) return null
+        val day = strictDate(date) ?: return null
+        return teachingWeekAt(semesterStart, day.timeInMillis)
+    }
+
+    private fun strictDate(value: String): Calendar? {
+        if (value.length != 10 || value[4] != '-' || value[7] != '-') return null
+        if (value.indices.any { it != 4 && it != 7 && value[it] !in '0'..'9' }) return null
+        val date = parseLocalDate(value).apply { isLenient = false }
+        return runCatching { date.takeIf { formatDate(it) == value } }.getOrNull()
+    }
+
     /** 这一天是否就是周一。 */
     fun isMonday(value: String?): Boolean =
         hasSemesterStart(value) && parseLocalDate(value).get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY

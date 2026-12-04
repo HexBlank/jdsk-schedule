@@ -8,6 +8,9 @@ import com.zhusijiao.app.domain.DayHoliday
 import com.zhusijiao.app.domain.DayHolidayDraft
 import com.zhusijiao.app.domain.DayMakeup
 import com.zhusijiao.app.domain.DayMakeupDraft
+import com.zhusijiao.app.domain.DateUtils
+import com.zhusijiao.app.domain.EamsExamSnapshot
+import com.zhusijiao.app.domain.EamsTerm
 import com.zhusijiao.app.domain.Schedule
 import com.zhusijiao.app.domain.ScheduleValidator
 import com.zhusijiao.app.domain.export.ScheduleBackup
@@ -38,8 +41,11 @@ object LocalScheduleStore {
     fun getScheduleOrNull(id: String): Schedule? = synchronized(lock) { read().find { it.id == id } }
 
     fun putSchedule(schedule: Schedule) = synchronized(lock) {
-        val schedules = read().filterNot { it.id == schedule.id }.toMutableList()
-        schedules.add(schedule)
+        val current = read()
+        val existing = current.find { it.id == schedule.id }
+            ?.takeIf { it.semesterStart == schedule.semesterStart }
+        val schedules = current.filterNot { it.id == schedule.id }.toMutableList()
+        schedules.add(schedule.copy(eamsTerm = existing?.eamsTerm, examSnapshot = existing?.examSnapshot))
         write(schedules)
     }
 
@@ -80,24 +86,54 @@ object LocalScheduleStore {
         existing: Schedule?,
         timestamp: String,
         newId: String = "local-${UUID.randomUUID()}"
-    ): Schedule = Schedule(
-        id = existing?.id ?: newId,
-        name = normalized.name,
-        school = normalized.school,
-        semesterStart = normalized.semesterStart,
-        totalWeeks = normalized.totalWeeks,
-        shareCode = existing?.shareCode,
-        revision = (existing?.revision ?: 0) + 1,
-        createdAt = existing?.createdAt ?: timestamp,
-        updatedAt = timestamp,
-        subscriberCount = existing?.subscriberCount ?: 0,
-        role = "owner",
-        courseCount = normalized.courses.size,
-        timeSlots = normalized.timeSlots,
-        courses = normalized.courses,
-        adjustments = emptyList(),
-        courseColors = existing?.courseColors ?: emptyMap()
-    )
+    ): Schedule {
+        val previousTerm = existing?.eamsTerm
+        val term = normalized.eamsTerm?.let { imported ->
+            previousTerm?.takeIf { it.matches(imported) && imported.label.isBlank() } ?: imported
+        } ?: previousTerm?.takeIf { existing?.semesterStart == normalized.semesterStart }
+        return Schedule(
+            id = existing?.id ?: newId,
+            name = normalized.name,
+            school = normalized.school,
+            semesterStart = normalized.semesterStart,
+            totalWeeks = normalized.totalWeeks,
+            shareCode = existing?.shareCode,
+            revision = (existing?.revision ?: 0) + 1,
+            createdAt = existing?.createdAt ?: timestamp,
+            updatedAt = timestamp,
+            subscriberCount = existing?.subscriberCount ?: 0,
+            role = "owner",
+            courseCount = normalized.courses.size,
+            timeSlots = normalized.timeSlots,
+            courses = normalized.courses,
+            adjustments = emptyList(),
+            courseColors = existing?.courseColors ?: emptyMap(),
+            eamsTerm = term,
+            examSnapshot = existing?.examSnapshot?.takeIf { snapshot ->
+                term != null && term.matches(snapshot.term) &&
+                    examsFitSemester(normalized.semesterStart, snapshot)
+            }
+        )
+    }
+
+    fun saveExamSnapshot(id: String, expectedSemesterStart: String, snapshot: EamsExamSnapshot, bind: Boolean) =
+        synchronized(lock) {
+            val schedules = read().toMutableList()
+            val index = schedules.indexOfFirst { it.id == id }
+            val current = schedules.getOrNull(index) ?: throw ApiException("课表不存在")
+            require(current.semesterStart == expectedSemesterStart) { "课表开学日期已变更，请重新导入" }
+            require(current.eamsTerm?.matches(snapshot.term) ?: bind) { "考试学期与当前课表不一致" }
+            require(examsFitSemester(current.semesterStart, snapshot)) { "考试日期与课表开学日期不符" }
+            schedules[index] = current.copy(eamsTerm = snapshot.term, examSnapshot = snapshot)
+            write(schedules)
+        }
+
+    private fun examsFitSemester(semesterStart: String, snapshot: EamsExamSnapshot): Boolean =
+        DateUtils.isValidLocalDate(semesterStart) && snapshot.exams.all {
+            val week = DateUtils.weekOfDate(semesterStart, it.date)
+            // 用一学年作上限，避免错误日期把周次选择器扩到几千周。
+            week != null && week in 1..53
+        }
 
     /**
      * 从 JSON 备份新建一份本机课表：课程、调课、停课、补课、配色在一次落盘里写完，
@@ -376,7 +412,19 @@ object LocalScheduleStore {
         val schedules = runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index ->
-                array.optJSONObject(index)?.let(Schedule::fromJson)
+                array.optJSONObject(index)?.let { json ->
+                    val term = EamsTerm.fromJson(json.optJSONObject("eamsTerm"))
+                    val snapshot = json.optJSONObject("examSnapshot")?.let {
+                        runCatching { EamsExamSnapshot.fromJson(it) }.getOrNull()
+                    }
+                    val schedule = Schedule.fromJson(json)
+                    schedule.copy(
+                        eamsTerm = term,
+                        examSnapshot = snapshot?.takeIf {
+                            term?.matches(it.term) == true && examsFitSemester(schedule.semesterStart, it)
+                        }
+                    )
+                }
             }
         }.getOrElse { emptyList() }
         if (!file.exists() && schedules.isNotEmpty()) {
@@ -392,7 +440,13 @@ object LocalScheduleStore {
         val backup = backupFile()
         target.parentFile?.mkdirs()
         FileOutputStream(temp).use { output ->
-            output.write(JSONArray(schedules.map { it.toJson() }).toString().toByteArray(Charsets.UTF_8))
+            // 教务学期和个人考试只在本机存储层序列化。
+            val localJson = schedules.map { schedule ->
+                schedule.toJson()
+                    .put("eamsTerm", schedule.eamsTerm?.toJson())
+                    .put("examSnapshot", schedule.examSnapshot?.toJson())
+            }
+            output.write(JSONArray(localJson).toString().toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
         if (target.exists()) target.copyTo(backup, overwrite = true)
