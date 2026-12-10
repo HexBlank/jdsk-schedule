@@ -373,6 +373,7 @@
     <string name="eams_mode_desktop">电脑模式</string>
     <string name="eams_mode_mobile">手机模式</string>
     <string name="eams_parsing">正在读取课表…</string>
+    <string name="eams_project_sheet_title">选择课表</string>
     <string name="eams_parse_failed_title">没能读取课表</string>
     <string name="eams_parse_error">%1$s\n\n请按顺序操作：先登录智慧韩园 → 点击「教务系统」→ 打开教务系统后再点底部「导入课表」。反复失败可在导入页复制导出助手地址，改在电脑浏览器导出。</string>
     <string name="eams_error_unknown">教务系统没有给出原因</string>

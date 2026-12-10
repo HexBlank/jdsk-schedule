@@ -276,18 +276,27 @@
     return result;
   }
 
-  function parse(html, trace) {
+  function parse(html, trace, opts) {
+    var allowEmpty = !!(opts && opts.allowEmpty);
     var unit = html.match(/var\s+unitCount\s*=\s*(\d+)/);
     var marshal = html.match(/marshalTable\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)/);
     var parseInfo = {
+      project: opts && opts.projectName ? opts.projectName : '',
       htmlLength: html ? html.length : 0,
       hasUnitCount: !!unit,
       unitCount: unit ? Number(unit[1]) : null,
       hasMarshalTable: !!marshal,
       marshalArgs: marshal ? [Number(marshal[1]), Number(marshal[2]), Number(marshal[3])] : null
     };
-    if (trace) trace.parse.courseTable = parseInfo;
-    if (!unit || !marshal) throw new Error('这个页面里没有课表数据');
+    if (trace) {
+      trace.parse.courseTable = parseInfo;
+      if (!trace.parse.courseTables) trace.parse.courseTables = [];
+      trace.parse.courseTables.push(parseInfo);
+    }
+    if (!unit || !marshal) {
+      if (allowEmpty) return { courses: [], totalWeeks: 0 };
+      throw new Error('这个页面里没有课表数据');
+    }
     var unitCount = Number(unit[1]);
     var from = Number(marshal[1]);
     var startWeek = Number(marshal[2]);
@@ -343,7 +352,14 @@
       });
     }
     parseInfo.rawCourseCount = raw.length;
-    if (!raw.length) throw new Error('这学期没有解析到任何课程');
+    if (!raw.length) {
+      if (allowEmpty) {
+        parseInfo.mergedCourseCount = 0;
+        parseInfo.totalWeeks = endWeek;
+        return { courses: [], totalWeeks: endWeek };
+      }
+      throw new Error('这学期没有解析到任何课程');
+    }
     var merged = merge(raw);
     parseInfo.mergedCourseCount = merged.length;
     parseInfo.totalWeeks = endWeek;
@@ -399,48 +415,172 @@
     return sSelect || sHidden || sUrl || sCalendar || sCookie || null;
   }
 
-  function studentInfo(trace) {
-    var live = eamsDocument('courseTableForStd.action');
-    var infoLog = {
-      usedLiveDocument: !!live,
-      liveDocUrl: live && live.location ? live.location.href : '',
-      semesterSources: {}
+  function normalizeEamsSubpath(raw) {
+    if (!raw) return null;
+    var cleaned = String(raw).replace(/&amp;/g, '&').trim();
+    if (!cleaned || /^javascript:/i.test(cleaned)) return null;
+    var idx = cleaned.indexOf('/eams/');
+    if (idx >= 0) return cleaned.slice(idx + 5);
+    if (cleaned.charAt(0) === '/') return cleaned;
+    return '/' + cleaned;
+  }
+
+  /** 提取外壳页中 bg.Go('/eams/courseTableForStd!innerIndex.action?...', ...) 的异步内页路径。 */
+  function extractInnerIndexPath(html) {
+    if (!html) return null;
+    var m = html.match(/bg\.Go\(\s*['"]([^'"]*courseTableForStd!(?:innerIndex|index)\.action[^'"]*)['"]/i);
+    return m ? normalizeEamsSubpath(m[1]) : null;
+  }
+
+  /**
+   * 识别多培养项目（如「本科」「微专业」）外壳页中的项目 Tab。
+   * 只有项目数 ≥ 2 时返回列表，默认选中项排在首位；单项目返回空数组。
+   */
+  function extractCourseProjects(html) {
+    if (!html || html.indexOf('navmenu') < 0) return [];
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var links = doc.querySelectorAll('.navmenu a');
+    if (!links || links.length < 2) return [];
+    var innerPath = extractInnerIndexPath(html);
+    var list = [];
+    var seen = {};
+    for (var i = 0; i < links.length; i += 1) {
+      var a = links[i];
+      var name = (a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      var selected = /\bselected\b/i.test(a.className || '');
+      var rawHref = a.getAttribute('href') || '';
+      var path = normalizeEamsSubpath(rawHref);
+      if (path && path.indexOf('courseTableForStd') < 0) path = null;
+      if (!path && selected) path = innerPath;
+      if (!path) continue;
+      var pidMatch = path.match(/[?&]projectId=(\d+)/i);
+      var projectId = pidMatch ? pidMatch[1] : ('tab-' + i);
+      if (seen[projectId]) continue;
+      seen[projectId] = true;
+      list.push({ id: projectId, name: name, path: path, selected: selected });
+    }
+    if (list.length < 2) return [];
+    list.sort(function (a, b) { return (b.selected ? 1 : 0) - (a.selected ? 1 : 0); });
+    return list;
+  }
+
+  function extractInfoFromHtml(html, liveDoc) {
+    var ids = [];
+    var reId = /addInput\(form,"ids","(\d+)"\)/g;
+    var im;
+    while ((im = reId.exec(html || '')) !== null) ids.push(im[1]);
+    var doc = liveDoc || new DOMParser().parseFromString(html || '', 'text/html');
+    var termInput = liveDoc && liveDoc.querySelector('[name="semester.id"]');
+    var liveSemester = termInput && /^\d+$/.test(termInput.value) ? termInput.value : null;
+    var sources = { liveInput: liveSemester };
+    var semesterId = liveSemester || semesterFrom(html || '', sources);
+    var projectInput = doc && doc.querySelector ? doc.querySelector('[name="project.id"]') : null;
+    var projectId = projectInput && projectInput.value ? projectInput.value.trim() : '';
+    var label = liveDoc && liveDoc.querySelector('input[title="学年学期"]');
+    return {
+      ids: ids,
+      id: ids[0] || null,
+      semesterId: semesterId,
+      semesterSources: sources,
+      projectId: /^\d+$/.test(projectId) ? projectId : '',
+      termLabel: label ? label.value.trim() : '',
+      hasPasswordInput: !!(doc && doc.querySelector && doc.querySelector('input[type="password"]')),
+      htmlLength: html ? html.length : 0
     };
-    if (trace) trace.parse.studentInfo = infoLog;
+  }
+
+  /** 拉取项目入口页并在遇到 bg.Go 外壳页时自动跟进（最多 2 层）。 */
+  function fetchProjectInnerHtml(path, stepPrefix, trace, depth) {
+    var level = depth || 0;
+    return tracedFetch(trace, stepPrefix + (level ? '.inner' + level : ''), eamsPath(path), { credentials: 'include' })
+      .then(function (r) {
+        var html = r.text || '';
+        var parsed = extractInfoFromHtml(html, null);
+        if (parsed.id && parsed.semesterId) return { html: html, parsed: parsed };
+        var nextPath = level < 2 ? extractInnerIndexPath(html) : null;
+        if (nextPath && nextPath !== path) {
+          traceEvent(trace, 'project:followInner', { from: path, to: nextPath });
+          return fetchProjectInnerHtml(nextPath, stepPrefix, trace, level + 1);
+        }
+        return { html: html, parsed: parsed };
+      });
+  }
+
+  function loadCourseEntry(trace) {
+    var live = eamsDocument('courseTableForStd.action');
     traceEvent(trace, live ? 'studentInfo:readLiveDocument' : 'studentInfo:fetchCourseTableForStd');
-    var htmlPromise = live ? Promise.resolve(live.documentElement.outerHTML) :
-      tracedFetch(trace, 'studentInfo.fetchPage', eamsPath('/courseTableForStd.action'), { credentials: 'include' })
-        .then(function (r) { return r.text; });
-    return htmlPromise.then(function (html) {
-      infoLog.htmlLength = html ? html.length : 0;
-      var ids = []; var reId = /addInput\(form,"ids","(\d+)"\)/g; var im;
-      while ((im = reId.exec(html)) !== null) ids.push(im[1]);
-      var doc = live || new DOMParser().parseFromString(html, 'text/html');
-      var termInput = live && live.querySelector('[name="semester.id"]');
-      var liveSemester = termInput && /^\d+$/.test(termInput.value) ? termInput.value : null;
-      infoLog.semesterSources.liveInput = liveSemester;
-      var semesterId = liveSemester || semesterFrom(html, infoLog.semesterSources);
-      infoLog.idsCount = ids.length;
-      infoLog.ids = ids.slice(0, 5);
-      infoLog.semesterId = semesterId;
-      infoLog.hasPasswordInput = !!(doc && doc.querySelector && doc.querySelector('input[type="password"]'));
-      if (!ids.length || !semesterId) throw new Error('没读到学生或学期信息（可能还没登录）');
-      var projectInput = doc.querySelector('[name="project.id"]');
-      var projectId = projectInput && projectInput.value;
-      var label = live && live.querySelector('input[title="学年学期"]');
-      var project = /^\d+$/.test(projectId || '') ? Promise.resolve(projectId) :
+    if (live) {
+      return Promise.resolve({
+        live: live,
+        liveDocUrl: live.location ? live.location.href : '',
+        html: live.documentElement.outerHTML
+      });
+    }
+    return tracedFetch(trace, 'studentInfo.fetchPage', eamsPath('/courseTableForStd.action'), { credentials: 'include' })
+      .then(function (r) {
+        return { live: null, liveDocUrl: '', html: r.text || '' };
+      });
+  }
+
+  function resolveProjectInfo(entry, project, trace) {
+    var infoLog = {
+      project: project ? project.name : '',
+      projectIdHint: project ? project.id : '',
+      usedLiveDocument: !!entry.live,
+      liveDocUrl: entry.liveDocUrl
+    };
+    if (trace) {
+      trace.parse.studentInfo = infoLog;
+      if (!trace.parse.studentInfos) trace.parse.studentInfos = [];
+      trace.parse.studentInfos.push(infoLog);
+    }
+
+    var pagePromise;
+    if (!project) {
+      var initial = extractInfoFromHtml(entry.html, entry.live);
+      if (initial.id && initial.semesterId) {
+        pagePromise = Promise.resolve({ html: entry.html, parsed: initial });
+      } else {
+        var inner = extractInnerIndexPath(entry.html);
+        pagePromise = inner
+          ? fetchProjectInnerHtml(inner, 'studentInfo.followInner', trace, 0)
+          : Promise.resolve({ html: entry.html, parsed: initial });
+      }
+    } else {
+      // 多项目场景下，始终按项目入口页拉取（确保后端 session 切换到对应项目上下文）；
+      // 若刚好是 live 页面当前已打开且已渲染好内页的选中 Tab，仍可通过拉取 innerIndex 拿到最新上下文。
+      pagePromise = fetchProjectInnerHtml(project.path, 'studentInfo.project.' + project.id, trace, 0);
+    }
+
+    return pagePromise.then(function (res) {
+      var info = res.parsed;
+      infoLog.htmlLength = info.htmlLength;
+      infoLog.idsCount = info.ids.length;
+      infoLog.ids = info.ids.slice(0, 5);
+      infoLog.semesterId = info.semesterId;
+      infoLog.semesterSources = info.semesterSources;
+      infoLog.hasPasswordInput = info.hasPasswordInput;
+      if (!info.id || !info.semesterId) throw new Error('没读到学生或学期信息（可能还没登录）');
+
+      var projectHint = info.projectId || (project && /^\d+$/.test(project.id) ? project.id : '');
+      var projectPromise = projectHint ? Promise.resolve(projectHint) :
         tracedFetch(trace, 'studentInfo.fetchProjectId', eamsPath('/dataQuery.action'), {
           method: 'POST', credentials: 'same-origin',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
           body: 'dataType=projectId'
         }).then(function (r) { return r.response.ok ? r.text : ''; }).catch(function () { return ''; });
-      return project.then(function (value) {
-        value = value.trim();
+
+      return projectPromise.then(function (value) {
+        value = (value || '').trim();
         infoLog.projectId = value;
-        infoLog.termLabel = label ? label.value.trim() : '';
+        infoLog.termLabel = info.termLabel;
         return {
-          id: ids[0], semesterId: semesterId,
-          term: /^\d+$/.test(value) ? {projectId: value, semesterId: semesterId, label: label ? label.value.trim() : ''} : null
+          id: info.id,
+          semesterId: info.semesterId,
+          projectName: project ? project.name : '',
+          isPrimary: !project || !!project.selected,
+          term: /^\d+$/.test(value) ? { projectId: value, semesterId: info.semesterId, label: info.termLabel } : null
         };
       });
     });
@@ -674,18 +814,96 @@
     }
   }
 
-  function run() {
+  var cachedProjectsEntry = null;
+
+  function fetchProjectsSequentially(entry, projects, trace) {
+    var multi = projects.length > 1;
+    var allCourses = [];
+    var maxWeeks = 0;
+    var primaryTerm = null;
+    var chain = Promise.resolve();
+    projects.forEach(function (project) {
+      chain = chain.then(function () {
+        return resolveProjectInfo(entry, project, trace).then(function (info) {
+          if (info.term && (!primaryTerm || info.isPrimary)) primaryTerm = info.term;
+          return fetchCourseTable(info, trace).then(function (html) {
+            var parsed = parse(html, trace, {
+              allowEmpty: multi,
+              projectName: project ? project.name : ''
+            });
+            allCourses = allCourses.concat(parsed.courses);
+            if (parsed.totalWeeks > maxWeeks) maxWeeks = parsed.totalWeeks;
+          });
+        });
+      });
+    });
+    return chain.then(function () {
+      if (!allCourses.length) throw new Error('这学期没有解析到任何课程');
+      var finalCourses = multi ? merge(allCourses) : allCourses;
+      return {
+        parsed: { courses: finalCourses, totalWeeks: maxWeeks || 20 },
+        term: primaryTerm
+      };
+    });
+  }
+
+  function run(options) {
     var button = window.ZSJExport.__button;
+    var requestedIds = options && Array.isArray(options.projectIds) && options.projectIds.length
+      ? options.projectIds.map(String)
+      : null;
     var trace = createTrace('course');
     removePanel();
     if (button) { button.disabled = true; button.textContent = '正在读取课表…'; }
     bridge('onLog', 'start');
-    traceEvent(trace, 'run:start');
-    studentInfo(trace)
-      .then(function (info) {
-        return fetchCourseTable(info, trace).then(function (html) { return {parsed: parse(html, trace), term: info.term}; });
+    traceEvent(trace, 'run:start', requestedIds ? { projectIds: requestedIds } : null);
+
+    var entryPromise = (requestedIds && cachedProjectsEntry)
+      ? Promise.resolve(cachedProjectsEntry)
+      : loadCourseEntry(trace).then(function (entry) {
+          var projects = extractCourseProjects(entry.html);
+          var state = { entry: entry, projects: projects };
+          if (projects.length >= 2) cachedProjectsEntry = state;
+          return state;
+        });
+
+    var waitingChoice = false;
+    entryPromise
+      .then(function (state) {
+        var projects = state.projects || [];
+        if (projects.length >= 2) {
+          trace.parse.projects = projects.map(function (p) {
+            return { id: p.id, name: p.name, selected: p.selected };
+          });
+        }
+        if (projects.length >= 2 && !requestedIds) {
+          traceEvent(trace, 'projects:detected', { count: projects.length });
+          var choicePayload = JSON.stringify({
+            projects: projects.map(function (p) {
+              return { id: p.id, name: p.name, selected: p.selected };
+            })
+          });
+          if (bridge('onProjects', choicePayload)) {
+            waitingChoice = true;
+            trace.status = 'awaiting_choice';
+            publishTrace(trace);
+            if (button) button.textContent = '导入课表';
+            return null;
+          }
+          // 桥不可用（如在外部浏览器运行）：默认解析首个项目（本科）
+          traceEvent(trace, 'projects:fallbackDefault', { id: projects[0].id, name: projects[0].name });
+          return fetchProjectsSequentially(state.entry, [projects[0]], trace);
+        }
+        if (projects.length >= 2 && requestedIds) {
+          var targets = projects.filter(function (p) { return requestedIds.indexOf(p.id) >= 0; });
+          if (!targets.length) targets = [projects[0]];
+          traceEvent(trace, 'projects:selected', { ids: targets.map(function (p) { return p.id; }) });
+          return fetchProjectsSequentially(state.entry, targets, trace);
+        }
+        return fetchProjectsSequentially(state.entry, [null], trace);
       })
       .then(function (result) {
+        if (waitingChoice || !result) return;
         var parsed = result.parsed;
         var pkg = {
           format: 'zhusijiao-schedule', version: 1, school: '',

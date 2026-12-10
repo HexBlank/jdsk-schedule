@@ -40,6 +40,7 @@ import com.zhusijiao.app.ui.common.AppToast
 import com.zhusijiao.app.ui.common.BaseActivity
 import com.zhusijiao.app.util.Rpx
 import com.zhusijiao.app.util.Ui
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -609,6 +610,31 @@ class EamsWebActivity : BaseActivity() {
         }
     }
 
+    private data class CourseProject(val id: String, val name: String, val selected: Boolean)
+
+    private fun showProjectChoice(projects: List<CourseProject>) {
+        if (projects.size < 2 || isFinishing || isDestroyed) return
+        val items = buildList {
+            projects.forEach { project ->
+                add(ActionSheet.Item(project.name, R.drawable.ic_nav_schedule, selected = project.selected) {
+                    runWithProjects(listOf(project.id))
+                })
+            }
+            add(ActionSheet.Item(projects.joinToString(" + ") { it.name }, R.drawable.ic_nav_schedule, group = 1) {
+                runWithProjects(projects.map { it.id })
+            })
+        }
+        ActionSheet(this, getString(R.string.eams_project_sheet_title), items).show()
+    }
+
+    private fun runWithProjects(projectIds: List<String>) {
+        val currentUrl = binding.webView.url.orEmpty()
+        if (!hostAllowed(currentUrl)) return
+        val args = JSONObject().put("projectIds", JSONArray(projectIds)).toString()
+        diagSession.recordEvent("projects_chosen", JSONObject().put("projectIds", JSONArray(projectIds)))
+        binding.webView.evaluateJavascript("window.ZSJExport && window.ZSJExport.run($args)", null)
+    }
+
     /** JS 桥：方法名需与注入脚本中的 window.ZSJBridge 调用一致（R8 已在 proguard 保留）。 */
     private inner class Bridge {
         @JavascriptInterface
@@ -650,6 +676,31 @@ class EamsWebActivity : BaseActivity() {
                     getString(R.string.eams_parse_failed_title),
                     getString(R.string.eams_parse_error, reason)
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun onProjects(json: String) {
+            runOnUiThread {
+                if (examMode || !currentPageTrusted() || isFinishing || isDestroyed) return@runOnUiThread
+                cancelWatchdog()
+                AppToast.dismissLoading()
+                val projects = runCatching {
+                    val arr = JSONObject(json).optJSONArray("projects") ?: return@runCatching emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val id = obj.optString("id").trim()
+                            val name = obj.optString("name").trim()
+                            if (id.isNotBlank() && name.isNotBlank()) {
+                                add(CourseProject(id, name, obj.optBoolean("selected", false)))
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                if (projects.size < 2) return@runOnUiThread
+                diagSession.recordEvent("projects_prompt", JSONObject().put("count", projects.size))
+                showProjectChoice(projects)
             }
         }
 
