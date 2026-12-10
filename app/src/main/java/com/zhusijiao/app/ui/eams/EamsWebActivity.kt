@@ -36,6 +36,7 @@ import com.zhusijiao.app.data.EamsImportLog
 import com.zhusijiao.app.databinding.ActivityEamsWebBinding
 import com.zhusijiao.app.domain.EamsTerm
 import com.zhusijiao.app.ui.common.ActionSheet
+import com.zhusijiao.app.ui.common.AppToast
 import com.zhusijiao.app.ui.common.BaseActivity
 import com.zhusijiao.app.util.Rpx
 import com.zhusijiao.app.util.Ui
@@ -553,6 +554,7 @@ class EamsWebActivity : BaseActivity() {
         if (delivered) return
         delivered = true
         cancelWatchdog()
+        AppToast.dismissLoading()
         // 解析成功后也把完整原始日志落盘，进入导入预览页发现数据异常时仍可上报或导出。
         EamsImportLog.saveLastLocally(diagSession.buildPayload(webView = binding.webView))
         setResult(RESULT_OK, Intent().putExtra(EXTRA_JSON, json))
