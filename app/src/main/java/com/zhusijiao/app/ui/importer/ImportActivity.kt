@@ -15,6 +15,7 @@ import com.zhusijiao.app.AppConfig
 import com.zhusijiao.app.MainActivity
 import com.zhusijiao.app.R
 import com.zhusijiao.app.data.ApiClient
+import com.zhusijiao.app.data.EamsImportLog
 import com.zhusijiao.app.data.Prefs
 import com.zhusijiao.app.databinding.ActivityImportBinding
 import com.zhusijiao.app.domain.DateUtils
@@ -24,12 +25,14 @@ import com.zhusijiao.app.domain.Schedule
 import com.zhusijiao.app.domain.export.ScheduleBackup
 import com.zhusijiao.app.ui.common.BaseActivity
 import com.zhusijiao.app.ui.common.WeekStartSheet
+import com.zhusijiao.app.ui.eams.EamsDiagnosticFlow
 import com.zhusijiao.app.ui.eams.EamsWebActivity
 import com.zhusijiao.app.ui.schedule.ScheduleFragment
 import com.zhusijiao.app.util.Ui
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * 导入/更新课表页：文件导入，以及「应用内 WebView 登录教务系统直接导入」。
@@ -52,10 +55,14 @@ class ImportActivity : BaseActivity() {
     private var overwriteSelected = false
     /** 当前内容来自哪里（「来自教务系统」「来自剪贴板」或文件名），显示在结果页顶部那一行。 */
     private var sourceLabel = ""
+    private var lastParseError = ""
+    private lateinit var logAction: TextView
+    private val diagnosticFlow by lazy { EamsDiagnosticFlow(this, ::collectDiagnosticPayload) }
 
     private val dayNames = listOf("一", "二", "三", "四", "五", "六", "日")
 
     private val eamsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        updateLogActionVisibility()
         if (result.resultCode == RESULT_OK) {
             val json = result.data?.getStringExtra(EamsWebActivity.EXTRA_JSON)
             if (json.isNullOrBlank()) {
@@ -85,6 +92,9 @@ class ImportActivity : BaseActivity() {
         binding.header.setTitle(getString(R.string.import_title))
         binding.header.setBackVisible(true)
         binding.header.onBackClick = { finish() }
+        logAction = EamsDiagnosticFlow.headerAction(this) { diagnosticFlow.showSheet() }
+        binding.header.addAction(logAction)
+        updateLogActionVisibility()
         binding.overwriteRow.setOnClickListener { selectMode(overwrite = true) }
         binding.newRow.setOnClickListener { selectMode(overwrite = false) }
         binding.sourceRow.setOnClickListener { showSourceStep() }
@@ -223,16 +233,66 @@ class ImportActivity : BaseActivity() {
                 }
                 parsed = result
                 backup = restored
+                lastParseError = ""
                 if (sourceLabel.isBlank()) sourceLabel = getString(R.string.import_source_pasted)
                 renderResult(result)
+                updateLogActionVisibility()
             } catch (e: Exception) {
                 parsed = null
                 backup = null
+                lastParseError = e.message ?: getString(R.string.import_need_source)
                 showSourceStep()
-                Ui.alert(this@ImportActivity, getString(R.string.import_parse_failed_title), e.message ?: getString(R.string.import_need_source))
+                updateLogActionVisibility()
+                if (sourceLabel == getString(R.string.import_source_eams) || EamsImportLog.hasLastLog()) {
+                    diagnosticFlow.showFailureDialog(getString(R.string.import_parse_failed_title), lastParseError)
+                } else {
+                    Ui.alert(this@ImportActivity, getString(R.string.import_parse_failed_title), lastParseError)
+                }
             } finally {
                 binding.parseBtn.isEnabled = true
             }
+        }
+    }
+
+    private fun updateLogActionVisibility() {
+        val visible = parsed != null || EamsImportLog.hasLastLog() || EamsImportLog.listUploaded().isNotEmpty()
+        logAction.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    /** 合并最近一次教务抓包日志与当前导入预览结果，方便排查「解析成功但数据不对」的问题。 */
+    private fun collectDiagnosticPayload(onReady: (JSONObject) -> Unit) {
+        val rawSource = binding.sourceInput.text?.toString().orEmpty()
+        val currentParsed = parsed
+        val currentBackup = backup
+        val label = sourceLabel
+        val parseErr = lastParseError
+        lifecycleScope.launch {
+            val payload = withContext(Dispatchers.IO) {
+                val base = EamsImportLog.loadLastLocally()
+                    ?: EamsImportLog.Session(examMode = false).buildPayload()
+                val preview = JSONObject()
+                    .put("sourceLabel", label)
+                    .put("isBackup", currentBackup != null)
+                    .put("parsedCourseCount", currentParsed?.courses?.size ?: 0)
+                    .put("parsedTotalWeeks", currentParsed?.totalWeeks ?: 0)
+                    .put("parsedName", currentParsed?.name.orEmpty())
+                    .put("lastParseError", parseErr)
+                    .put("rawSourceLength", rawSource.length)
+                if (rawSource.isNotBlank()) {
+                    val maxLen = 450_000
+                    preview.put("rawSourceTruncated", rawSource.length > maxLen)
+                    preview.put("rawSource", rawSource.take(maxLen))
+                }
+                base.put("importPreview", preview)
+                if (parseErr.isNotBlank()) {
+                    base.put("status", "error")
+                    base.put("errorMessage", parseErr)
+                } else if (currentParsed != null && base.optString("status").isBlank()) {
+                    base.put("status", "success")
+                }
+                base
+            }
+            if (!isFinishing && !isDestroyed) onReady(payload)
         }
     }
 

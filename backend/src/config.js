@@ -13,6 +13,13 @@ function readConfig(overrides = {}) {
     enableDeviceAuth: String(raw.ENABLE_DEVICE_AUTH === undefined ? 'true' : raw.ENABLE_DEVICE_AUTH).toLowerCase() !== 'false',
     trustProxy: raw.TRUST_PROXY || '127.0.0.1',
     appFilesDir: raw.APP_FILES_DIR ? path.resolve(raw.APP_FILES_DIR) : path.resolve(__dirname, '../public/app'),
+    diagnosticsDir: raw.DIAGNOSTICS_DIR
+      ? path.resolve(raw.DIAGNOSTICS_DIR)
+      : (raw.DATABASE_PATH === ':memory:'
+        ? path.resolve(__dirname, '../.tmp-diagnostics')
+        : path.join(path.dirname(path.resolve(raw.DATABASE_PATH || './data/zhusijiao.db')), 'import-logs')),
+    diagnosticsAdminToken: String(raw.DIAGNOSTICS_ADMIN_TOKEN || '').trim(),
+    diagnosticsRetentionDays: Number(raw.DIAGNOSTICS_RETENTION_DAYS || 14),
     maxSchedulesPerUser: Number(raw.MAX_SCHEDULES_PER_USER || 30),
     maxSubscriptionsPerUser: Number(raw.MAX_SUBSCRIPTIONS_PER_USER || 100),
     logLevel: raw.LOG_LEVEL || 'info',

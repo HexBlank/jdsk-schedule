@@ -237,6 +237,29 @@ object ApiClient {
         }
     }
 
+    /** 上报教务导入诊断日志，返回后端生成的唯一编号（用户可凭此编号反馈或随时删除）。 */
+    suspend fun uploadImportDiagnostic(payload: JSONObject): EamsImportLog.UploadedRecord {
+        if (isLocalMode) throw ApiException("未配置数据服务，请改用「导出日志文件」")
+        val response = request("POST", "/api/v1/diagnostics/eams-import", payload)
+        val diag = response.optJSONObject("diagnostic") ?: JSONObject()
+        val id = diag.optString("id")
+        if (id.isBlank()) throw ApiException("上报失败，未返回日志编号")
+        val record = EamsImportLog.UploadedRecord(
+            id = id,
+            createdAt = diag.optString("createdAt"),
+            errorMessage = payload.optString("errorMessage")
+        )
+        withContext(Dispatchers.IO) { EamsImportLog.saveUploaded(record) }
+        return record
+    }
+
+    /** 删除本人之前上报的教务导入诊断日志（云端不存在时也视为已删除）。 */
+    suspend fun deleteImportDiagnostic(id: String) {
+        if (isLocalMode) throw ApiException("未配置数据服务，无法删除云端日志")
+        requestIgnoringNotFound("DELETE", "/api/v1/diagnostics/eams-import/${enc(id)}")
+        withContext(Dispatchers.IO) { EamsImportLog.removeUploaded(id) }
+    }
+
     /** 分享页调用：首次分享会发布本机课表，之后先同步本机修改再显示分享码。 */
     suspend fun prepareShare(localId: String): Schedule = syncMutex.withLock {
         requireOnlineSharing()

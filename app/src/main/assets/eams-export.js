@@ -20,6 +20,169 @@
     ['16:55', '17:40'], ['19:15', '20:00'], ['20:10', '20:55'], ['21:05', '21:50']
   ].map(function (t, i) { return { number: i + 1, startTime: t[0], endTime: t[1] }; });
 
+  var MAX_DOC_HTML = 260000;
+  var MAX_FRAME_HTML = 150000;
+  var MAX_RESP_TEXT = 450000;
+
+  function clipText(text, limit) {
+    var str = typeof text === 'string' ? text : String(text == null ? '' : text);
+    if (str.length <= limit) return { text: str, length: str.length, truncated: false };
+    return { text: str.slice(0, limit), length: str.length, truncated: true };
+  }
+
+  function sanitizeHtml(html) {
+    if (!html) return '';
+    // 防止极端情况下密码框带有 value 属性进入原始 HTML
+    return String(html).replace(/(<input\b[^>]*type\s*=\s*["']?password["']?[^>]*\bvalue\s*=\s*)(["'])[^"']*\2/gi, '$1$2***$2');
+  }
+
+  function cookieNames() {
+    try {
+      if (!document.cookie) return [];
+      return document.cookie.split(';').map(function (item) {
+        return item.trim().split('=')[0];
+      }).filter(Boolean).slice(0, 60);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function capturePageSnapshot() {
+    var snap = {
+      capturedAt: new Date().toISOString(),
+      href: '',
+      origin: '',
+      pathname: '',
+      search: '',
+      baseUrl: '',
+      title: '',
+      readyState: '',
+      cookieNames: cookieNames(),
+      hasPasswordInput: false,
+      frames: []
+    };
+    try {
+      snap.href = window.location.href;
+      snap.origin = window.location.origin;
+      snap.pathname = window.location.pathname;
+      snap.search = window.location.search;
+      snap.baseUrl = baseUrl();
+      snap.title = document.title || '';
+      snap.readyState = document.readyState || '';
+      snap.hasPasswordInput = !!document.querySelector('input[type="password"]');
+      var docHtml = document.documentElement ? sanitizeHtml(document.documentElement.outerHTML) : '';
+      var clippedDoc = clipText(docHtml, MAX_DOC_HTML);
+      snap.documentHtmlLength = clippedDoc.length;
+      snap.documentHtmlTruncated = clippedDoc.truncated;
+      snap.documentHtml = clippedDoc.text;
+
+      var iframes = document.querySelectorAll('iframe');
+      for (var i = 0; i < Math.min(iframes.length, 10); i += 1) {
+        var f = iframes[i];
+        var fInfo = {
+          id: f.id || '',
+          name: f.name || '',
+          src: f.getAttribute('src') || '',
+          sameOrigin: false
+        };
+        try {
+          var fDoc = f.contentDocument;
+          if (fDoc && fDoc.location) {
+            fInfo.sameOrigin = true;
+            fInfo.href = fDoc.location.href;
+            fInfo.title = fDoc.title || '';
+            var fHtml = fDoc.documentElement ? sanitizeHtml(fDoc.documentElement.outerHTML) : '';
+            var clippedF = clipText(fHtml, MAX_FRAME_HTML);
+            fInfo.htmlLength = clippedF.length;
+            fInfo.htmlTruncated = clippedF.truncated;
+            fInfo.html = clippedF.text;
+          }
+        } catch (err) {
+          fInfo.accessError = (err && err.message) || String(err);
+        }
+        snap.frames.push(fInfo);
+      }
+    } catch (e) {
+      snap.captureError = (e && e.message) || String(e);
+    }
+    return snap;
+  }
+
+  function createTrace(kind) {
+    return {
+      kind: kind,
+      startedAt: new Date().toISOString(),
+      finishedAt: '',
+      status: 'running',
+      errorMessage: '',
+      errorStack: '',
+      page: capturePageSnapshot(),
+      events: [],
+      requests: [],
+      parse: {}
+    };
+  }
+
+  function traceEvent(trace, message, extra) {
+    if (!trace) return;
+    var item = { time: new Date().toISOString(), message: message };
+    if (extra !== undefined) item.extra = extra;
+    trace.events.push(item);
+  }
+
+  function pickHeaders(headers) {
+    var out = {};
+    if (!headers || typeof headers.get !== 'function') return out;
+    ['content-type', 'location', 'cache-control', 'server'].forEach(function (name) {
+      var val = headers.get(name);
+      if (val) out[name] = val;
+    });
+    return out;
+  }
+
+  function tracedFetch(trace, step, url, options) {
+    var started = Date.now();
+    var entry = {
+      step: step,
+      method: (options && options.method) || 'GET',
+      requestUrl: String(url),
+      requestBody: options && typeof options.body === 'string' ? options.body : '',
+      startedAt: new Date().toISOString()
+    };
+    if (trace) trace.requests.push(entry);
+    return fetch(url, options).then(function (response) {
+      entry.durationMs = Date.now() - started;
+      entry.status = response.status;
+      entry.statusText = response.statusText || '';
+      entry.ok = response.ok;
+      entry.redirected = !!response.redirected;
+      entry.responseUrl = response.url || '';
+      entry.headers = pickHeaders(response.headers);
+      return response.text().then(function (text) {
+        var clipped = clipText(sanitizeHtml(text), MAX_RESP_TEXT);
+        entry.responseLength = clipped.length;
+        entry.responseTruncated = clipped.truncated;
+        entry.responseText = clipped.text;
+        return { response: response, text: text };
+      });
+    }, function (err) {
+      entry.durationMs = Date.now() - started;
+      entry.fetchError = (err && err.name ? err.name + ': ' : '') + ((err && err.message) || String(err));
+      throw err;
+    });
+  }
+
+  function publishTrace(trace) {
+    if (!trace) return;
+    trace.finishedAt = new Date().toISOString();
+    window.ZSJExport.__lastTrace = trace;
+    try {
+      bridge('onDiagnostic', JSON.stringify(trace));
+    } catch (e) {
+      // 忽略桥接序列化异常，仍保留在 __lastTrace
+    }
+  }
+
   function baseUrl() {
     var url = new URL(window.location.href);
     var index = url.pathname.search(/\/eams(?:\/|$)/);
@@ -113,15 +276,24 @@
     return result;
   }
 
-  function parse(html) {
+  function parse(html, trace) {
     var unit = html.match(/var\s+unitCount\s*=\s*(\d+)/);
     var marshal = html.match(/marshalTable\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)/);
+    var parseInfo = {
+      htmlLength: html ? html.length : 0,
+      hasUnitCount: !!unit,
+      unitCount: unit ? Number(unit[1]) : null,
+      hasMarshalTable: !!marshal,
+      marshalArgs: marshal ? [Number(marshal[1]), Number(marshal[2]), Number(marshal[3])] : null
+    };
+    if (trace) trace.parse.courseTable = parseInfo;
     if (!unit || !marshal) throw new Error('这个页面里没有课表数据');
     var unitCount = Number(unit[1]);
     var from = Number(marshal[1]);
     var startWeek = Number(marshal[2]);
     var endWeek = Number(marshal[3]);
     var segments = html.split('new TaskActivity(');
+    parseInfo.taskActivitySegments = Math.max(0, segments.length - 1);
     var raw = [];
     for (var index = 1; index < segments.length; index += 1) {
       var segment = segments[index];
@@ -170,13 +342,18 @@
         });
       });
     }
+    parseInfo.rawCourseCount = raw.length;
     if (!raw.length) throw new Error('这学期没有解析到任何课程');
-    return { courses: merge(raw), totalWeeks: endWeek };
+    var merged = merge(raw);
+    parseInfo.mergedCourseCount = merged.length;
+    parseInfo.totalWeeks = endWeek;
+    return { courses: merged, totalWeeks: endWeek };
   }
 
   function eamsDocument(action) {
     function matches(doc) {
-      return doc && doc.location.origin === location.origin && doc.location.pathname.endsWith('/eams/' + action);
+      return doc && doc.location && doc.location.origin === location.origin &&
+        doc.location.pathname && doc.location.pathname.endsWith('/eams/' + action);
     }
     if (matches(document)) return document;
     try {
@@ -191,52 +368,76 @@
     return match ? match[1] : '';
   }
 
-  function semesterFrom(html) {
+  function semesterFrom(html, sources) {
     // 学期 id 提取（按可靠性排序，全部失败返回 null）：
     // ① 页面学期下拉框中被选中的项 ② 隐藏域 ③ 当前页 URL 参数
     // ④ 校历控件 semesterCalendar({...value}) ⑤ Cookie
+    var sSelect = null;
     var select = html.match(/<select[^>]*name=["']semester\.id["'][^>]*>([\s\S]*?)<\/select>/i);
     if (select) {
       var optionRe = /<option\b[^>]*>/gi, om;
       while ((om = optionRe.exec(select[1])) !== null) {
         var value = (om[0].match(/value=["'](\d+)["']/i) || [])[1];
-        if (value && /\bselected\b/i.test(om[0])) return value;
+        if (value && /\bselected\b/i.test(om[0])) { sSelect = value; break; }
       }
     }
     var hidden = html.match(/<input[^>]*name=["']semester\.id["'][^>]*value=["'](\d+)["']/i) ||
                  html.match(/<input[^>]*value=["'](\d+)["'][^>]*name=["']semester\.id["']/i);
-    if (hidden) return hidden[1];
+    var sHidden = hidden ? hidden[1] : null;
     var fromUrl = (window.location.search || '').match(/[?&]semester\.id=(\d+)/);
-    if (fromUrl) return fromUrl[1];
-    var calendar = calendarTerm(html);
-    if (calendar) return calendar;
+    var sUrl = fromUrl ? fromUrl[1] : null;
+    var sCalendar = calendarTerm(html) || null;
     var cookie = (document.cookie || '').match(/semester\.id=(\d+)/);
-    if (cookie) return cookie[1];
-    return null;
+    var sCookie = cookie ? cookie[1] : null;
+    if (sources) {
+      sources.select = sSelect;
+      sources.hidden = sHidden;
+      sources.url = sUrl;
+      sources.calendar = sCalendar;
+      sources.cookie = sCookie;
+    }
+    return sSelect || sHidden || sUrl || sCalendar || sCookie || null;
   }
 
-  function studentInfo() {
+  function studentInfo(trace) {
     var live = eamsDocument('courseTableForStd.action');
+    var infoLog = {
+      usedLiveDocument: !!live,
+      liveDocUrl: live && live.location ? live.location.href : '',
+      semesterSources: {}
+    };
+    if (trace) trace.parse.studentInfo = infoLog;
+    traceEvent(trace, live ? 'studentInfo:readLiveDocument' : 'studentInfo:fetchCourseTableForStd');
     var htmlPromise = live ? Promise.resolve(live.documentElement.outerHTML) :
-      fetch(eamsPath('/courseTableForStd.action'), { credentials: 'include' }).then(function (r) { return r.text(); });
+      tracedFetch(trace, 'studentInfo.fetchPage', eamsPath('/courseTableForStd.action'), { credentials: 'include' })
+        .then(function (r) { return r.text; });
     return htmlPromise.then(function (html) {
+      infoLog.htmlLength = html ? html.length : 0;
       var ids = []; var reId = /addInput\(form,"ids","(\d+)"\)/g; var im;
       while ((im = reId.exec(html)) !== null) ids.push(im[1]);
       var doc = live || new DOMParser().parseFromString(html, 'text/html');
       var termInput = live && live.querySelector('[name="semester.id"]');
-      var semesterId = termInput && /^\d+$/.test(termInput.value) ? termInput.value : semesterFrom(html);
+      var liveSemester = termInput && /^\d+$/.test(termInput.value) ? termInput.value : null;
+      infoLog.semesterSources.liveInput = liveSemester;
+      var semesterId = liveSemester || semesterFrom(html, infoLog.semesterSources);
+      infoLog.idsCount = ids.length;
+      infoLog.ids = ids.slice(0, 5);
+      infoLog.semesterId = semesterId;
+      infoLog.hasPasswordInput = !!(doc && doc.querySelector && doc.querySelector('input[type="password"]'));
       if (!ids.length || !semesterId) throw new Error('没读到学生或学期信息（可能还没登录）');
       var projectInput = doc.querySelector('[name="project.id"]');
       var projectId = projectInput && projectInput.value;
       var label = live && live.querySelector('input[title="学年学期"]');
       var project = /^\d+$/.test(projectId || '') ? Promise.resolve(projectId) :
-        fetch(eamsPath('/dataQuery.action'), {
+        tracedFetch(trace, 'studentInfo.fetchProjectId', eamsPath('/dataQuery.action'), {
           method: 'POST', credentials: 'same-origin',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
           body: 'dataType=projectId'
-        }).then(function (r) { return r.ok ? r.text() : ''; }).catch(function () { return ''; });
+        }).then(function (r) { return r.response.ok ? r.text : ''; }).catch(function () { return ''; });
       return project.then(function (value) {
         value = value.trim();
+        infoLog.projectId = value;
+        infoLog.termLabel = label ? label.value.trim() : '';
         return {
           id: ids[0], semesterId: semesterId,
           term: /^\d+$/.test(value) ? {projectId: value, semesterId: semesterId, label: label ? label.value.trim() : ''} : null
@@ -246,7 +447,7 @@
   }
 
   // WebVPN 会为 URL 对象补上代理参数。请求与页面使用同一登录会话。
-  async function requestExamHtml(path, params, post, attempt) {
+  async function requestExamHtml(path, params, post, attempt, trace) {
     var url = new URL(eamsPath(path));
     var fields = new URLSearchParams(params);
     var options = {credentials: 'same-origin', cache: 'no-store'};
@@ -258,22 +459,23 @@
       url.search = fields.toString();
       options.headers = {'X-Requested-With': 'XMLHttpRequest'};
     }
-    var response = await fetch(url, options);
+    var fetched = await tracedFetch(trace, 'exam:' + path + '#' + attempt, url, options);
+    var response = fetched.response;
+    var html = fetched.text;
     var received = new URL(response.url);
     if (received.origin !== location.origin || received.pathname !== url.pathname ||
         response.status === 401 || response.status === 403) throw new Error('session');
-    var html = await response.text();
     if (response.status === 429 || html.indexOf('请不要过快点击') !== -1) {
       if (attempt >= 2) throw new Error('busy');
       await new Promise(function (resolve) { setTimeout(resolve, 1500 * (attempt + 1)); });
-      return requestExamHtml(path, params, post, attempt + 1);
+      return requestExamHtml(path, params, post, attempt + 1, trace);
     }
     if (!response.ok) throw new Error('network');
     return html;
   }
 
-  async function loadExamTerms() {
-    var html = await requestExamHtml('/stdExamTable.action', null, false, 0);
+  async function loadExamTerms(trace) {
+    var html = await requestExamHtml('/stdExamTable.action', null, false, 0, trace);
     var doc = new DOMParser().parseFromString(html, 'text/html');
     var form = doc.getElementById('semesterForm');
     if (!form || doc.querySelector('input[type="password"]')) throw new Error('session');
@@ -283,12 +485,12 @@
     var projectInput = form.elements.namedItem('project.id');
     var project = projectInput ? projectInput.value.trim() : '';
     if (!/^\d+$/.test(project)) {
-      project = (await requestExamHtml('/dataQuery.action', {dataType: 'projectId'}, true, 0)).trim();
+      project = (await requestExamHtml('/dataQuery.action', {dataType: 'projectId'}, true, 0, trace)).trim();
     }
     if (!/^\d+$/.test(project)) throw new Error('term');
     var calendar = await requestExamHtml('/dataQuery.action', {
       dataType: 'semesterCalendar', tagId: tag.id, value: selected, empty: 'false'
-    }, true, 0);
+    }, true, 0, trace);
     // 教务返回 JavaScript 对象文本。只提取学期记录，不执行响应中的脚本。
     var entries = /\{\s*["']?id["']?\s*:\s*["']?(\d+)["']?\s*,\s*["']?schoolYear["']?\s*:\s*["'](\d{4}-\d{4})["']\s*,\s*["']?name["']?\s*:\s*["']([^"']{1,12})["']\s*\}/g;
     var terms = [];
@@ -296,15 +498,16 @@
     while ((found = entries.exec(calendar)) !== null) {
       terms.push({projectId: project, semesterId: found[1], label: found[2] + '学年' + found[3] + '学期'});
     }
+    if (trace) trace.parse.exam = { selected: selected, projectId: project, termCount: terms.length };
     if (!terms.some(function (term) { return term.semesterId === selected; })) throw new Error('term');
     return {selected: selected, terms: terms.reverse()};
   }
 
-  async function loadExams(term) {
+  async function loadExams(term, trace) {
     if (!term || !/^\d+$/.test(term.projectId) || !/^\d+$/.test(term.semesterId)) throw new Error('term');
     var html = await requestExamHtml('/stdExamTable!examTable.action', {
       'project.id': term.projectId, 'semester.id': term.semesterId
-    }, false, 0);
+    }, false, 0, trace);
     var doc = new DOMParser().parseFromString(html, 'text/html');
     if (doc.querySelector('input[type="password"]')) throw new Error('session');
     var echoed = html.match(/_paramstring\s*=\s*['"]([^'"]*)/);
@@ -312,7 +515,9 @@
     if (returned.get('project.id') !== term.projectId || returned.get('semester.id') !== term.semesterId) {
       throw new Error('term');
     }
-    return {term: term, exams: parseExamTable(doc)};
+    var exams = parseExamTable(doc);
+    if (trace) trace.parse.exam = { term: term, examCount: exams.length };
+    return {term: term, exams: exams};
   }
 
   function parseExamTable(doc) {
@@ -350,24 +555,33 @@
   }
 
   function requestExamData(token, term) {
-    var operation = {token: token, result: null};
+    var trace = createTrace('exam');
+    traceEvent(trace, term ? 'exam:loadExams' : 'exam:loadTerms', term || null);
+    var operation = {token: token, result: null, trace: trace};
     window.ZSJExamRequest = operation;
-    (term ? loadExams(term) : loadExamTerms()).then(function (result) {
+    (term ? loadExams(term, trace) : loadExamTerms(trace)).then(function (result) {
+      trace.status = 'success';
+      publishTrace(trace);
       operation.result = result;
     }).catch(function (error) {
+      trace.status = 'error';
+      trace.errorMessage = (error && error.message) || String(error);
+      trace.errorStack = (error && error.stack) ? String(error.stack).slice(0, 2000) : '';
+      publishTrace(trace);
       operation.result = {error: error.message};
     });
   }
 
-  function fetchCourseTable(info) {
-    return fetch(eamsPath('/courseTableForStd!courseTable.action'), {
+  function fetchCourseTable(info, trace) {
+    traceEvent(trace, 'fetchCourseTable', { id: info.id, semesterId: info.semesterId });
+    return tracedFetch(trace, 'fetchCourseTable', eamsPath('/courseTableForStd!courseTable.action'), {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
       body: 'ignoreHead=1&setting.kind=std&startWeek=&semester.id=' + encodeURIComponent(info.semesterId) + '&ids=' + encodeURIComponent(info.id)
-    }).then(function (response) {
-      if (!response.ok) throw new Error('教务接口请求失败（HTTP ' + response.status + '）');
-      return response.text();
+    }).then(function (fetched) {
+      if (!fetched.response.ok) throw new Error('教务接口请求失败（HTTP ' + fetched.response.status + '）');
+      return fetched.text;
     });
   }
 
@@ -462,12 +676,14 @@
 
   function run() {
     var button = window.ZSJExport.__button;
+    var trace = createTrace('course');
     removePanel();
     if (button) { button.disabled = true; button.textContent = '正在读取课表…'; }
     bridge('onLog', 'start');
-    studentInfo()
+    traceEvent(trace, 'run:start');
+    studentInfo(trace)
       .then(function (info) {
-        return fetchCourseTable(info).then(function (html) { return {parsed: parse(html), term: info.term}; });
+        return fetchCourseTable(info, trace).then(function (html) { return {parsed: parse(html, trace), term: info.term}; });
       })
       .then(function (result) {
         var parsed = result.parsed;
@@ -477,6 +693,9 @@
           timeSlots: TIME_SLOTS, courses: parsed.courses, eamsTerm: result.term
         };
         var json = JSON.stringify(pkg);
+        trace.status = 'success';
+        traceEvent(trace, 'run:parsed', { courseCount: parsed.courses.length, totalWeeks: parsed.totalWeeks });
+        publishTrace(trace);
         if (bridge('onSchedule', json)) {
           if (button) button.textContent = '已读取 ' + parsed.courses.length + ' 个时段';
           return;
@@ -492,6 +711,11 @@
       })
       .catch(function (error) {
         var reason = (error && error.message) || String(error);
+        trace.status = 'error';
+        trace.errorMessage = reason;
+        trace.errorStack = (error && error.stack) ? String(error.stack).slice(0, 2000) : '';
+        traceEvent(trace, 'run:error', { reason: reason });
+        publishTrace(trace);
         if (button) button.textContent = '重新导入课表';
         // 桥可用就交给 App 弹原生提示，否则只能在网页上说明
         if (!bridge('onError', reason)) showPanel('没能读取课表', reason + '\n' + nextStep(reason));
@@ -530,6 +754,14 @@
     window.ZSJExport.__button = button;
   }
 
-  window.ZSJExport = { __installed: true, run: run, requestExamData: requestExamData, installButton: installButton, __button: null };
+  window.ZSJExport = {
+    __installed: true,
+    run: run,
+    requestExamData: requestExamData,
+    installButton: installButton,
+    captureSnapshot: capturePageSnapshot,
+    __button: null,
+    __lastTrace: null
+  };
   installButton();
 })();

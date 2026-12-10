@@ -1,4 +1,5 @@
 const Fastify = require('fastify')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const cors = require('@fastify/cors')
@@ -8,6 +9,7 @@ const rateLimit = require('@fastify/rate-limit')
 const { ensureUser, migrateLegacyDeviceUser } = require('./db')
 const { createScheduleService } = require('./schedule-service')
 const { createCoupleService } = require('./couple-service')
+const { createDiagnosticsService } = require('./diagnostics-service')
 const { createDeviceAuth } = require('./device-auth')
 const { httpError } = require('./validation')
 const parser = require('./eams-parser')
@@ -20,6 +22,7 @@ function buildApp({ config, db, logger = true } = {}) {
   })
   const schedules = createScheduleService(db, config)
   const couples = createCoupleService(db, schedules)
+  const diagnostics = createDiagnosticsService(db, config)
   const deviceAuth = createDeviceAuth(config)
 
   app.register(helmet, { contentSecurityPolicy: false })
@@ -40,6 +43,22 @@ function buildApp({ config, db, logger = true } = {}) {
       throw httpError(401, 'UNAUTHORIZED', '登录状态已过期')
     }
     request.userRecord = ensureUser(db, request.user.openid)
+  })
+
+  // 管理员诊断日志鉴权：未配置 DIAGNOSTICS_ADMIN_TOKEN 时直接返回 404，不暴露接口。
+  app.decorate('authenticateDiagnosticsAdmin', async function authenticateDiagnosticsAdmin(request) {
+    const expected = config.diagnosticsAdminToken
+    if (!expected) throw httpError(404, 'NOT_FOUND', '接口不存在')
+    const authHeader = String((request.headers && request.headers.authorization) || '')
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
+    const headerToken = String((request.headers && request.headers['x-diagnostics-token']) || '').trim()
+    const queryToken = String((request.query && request.query.token) || '').trim()
+    const provided = bearer || headerToken || queryToken
+    const expectedBuf = Buffer.from(expected, 'utf8')
+    const providedBuf = Buffer.from(provided, 'utf8')
+    if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+      throw httpError(401, 'UNAUTHORIZED', '管理凭据无效')
+    }
   })
 
   app.get('/healthz', async () => ({ ok: true, service: 'zhusijiao-api' }))
@@ -275,7 +294,52 @@ function buildApp({ config, db, logger = true } = {}) {
   })
 
   app.delete('/api/v1/me', { preHandler: app.authenticate }, async (request, reply) => {
+    diagnostics.deleteAllForUser(request.userRecord.id)
     db.prepare('DELETE FROM users WHERE id = ?').run(request.userRecord.id)
+    reply.code(204).send()
+  })
+
+  // 教务导入诊断日志：用户主动上报用于排查，返回唯一编号，且支持用户随时删除。
+  app.post('/api/v1/diagnostics/eams-import', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const diagnostic = diagnostics.create(request.userRecord.id, request.body)
+    reply.code(201).send({ diagnostic })
+  })
+
+  app.get('/api/v1/diagnostics/eams-import', { preHandler: app.authenticate }, async (request) => ({
+    diagnostics: diagnostics.listByUser(request.userRecord.id)
+  }))
+
+  app.delete('/api/v1/diagnostics/eams-import/:id', { preHandler: app.authenticate }, async (request, reply) => {
+    diagnostics.deleteByUser(request.userRecord.id, request.params.id)
+    reply.code(204).send()
+  })
+
+  // 管理员查看/下载/删除诊断日志（需 DIAGNOSTICS_ADMIN_TOKEN）。
+  app.get('/api/v1/admin/diagnostics/eams-import', {
+    preHandler: app.authenticateDiagnosticsAdmin
+  }, async (request) => ({
+    diagnostics: diagnostics.adminList(request.query && request.query.limit)
+  }))
+
+  app.get('/api/v1/admin/diagnostics/eams-import/:id', {
+    preHandler: app.authenticateDiagnosticsAdmin
+  }, async (request, reply) => {
+    const item = diagnostics.adminGet(request.params.id)
+    reply.header('Cache-Control', 'no-store')
+    if (String((request.query && request.query.download) || '') === '1') {
+      reply.header('Content-Disposition', `attachment; filename="${item.id}.json"`)
+    }
+    reply.type('application/json; charset=utf-8')
+    return reply.send(item.json)
+  })
+
+  app.delete('/api/v1/admin/diagnostics/eams-import/:id', {
+    preHandler: app.authenticateDiagnosticsAdmin
+  }, async (request, reply) => {
+    diagnostics.adminDelete(request.params.id)
     reply.code(204).send()
   })
 

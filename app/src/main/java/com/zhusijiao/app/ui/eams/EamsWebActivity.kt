@@ -8,16 +8,20 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -28,6 +32,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.zhusijiao.app.AppConfig
 import com.zhusijiao.app.R
+import com.zhusijiao.app.data.EamsImportLog
 import com.zhusijiao.app.databinding.ActivityEamsWebBinding
 import com.zhusijiao.app.domain.EamsTerm
 import com.zhusijiao.app.ui.common.ActionSheet
@@ -63,11 +68,14 @@ class EamsWebActivity : BaseActivity() {
     private var desktopMode = false
     private var defaultMobileUA = ""
     private lateinit var modeToggle: TextView
+    private val diagSession by lazy { EamsImportLog.Session(examMode) }
+    private val diagnosticFlow by lazy { EamsDiagnosticFlow(this, ::collectDiagnosticPayload) }
 
     private val watchdog = Handler(Looper.getMainLooper())
     private val watchdogRunnable = Runnable {
         if (!delivered && !isFinishing && !isDestroyed) {
-            Ui.alert(this, getString(R.string.eams_stuck_title), getString(R.string.eams_stuck_content))
+            diagSession.recordOutcome("timeout", getString(R.string.eams_stuck_title))
+            diagnosticFlow.showFailureDialog(getString(R.string.eams_stuck_title), getString(R.string.eams_stuck_content))
         }
     }
 
@@ -92,6 +100,7 @@ class EamsWebActivity : BaseActivity() {
         binding.header.setBackVisible(true)
         binding.header.onBackClick = { handleBack() }
 
+        binding.header.addAction(EamsDiagnosticFlow.headerAction(this) { diagnosticFlow.showSheet() })
         modeToggle = headerAction(getString(R.string.eams_mode_desktop)).apply {
             setOnClickListener { toggleMode() }
         }
@@ -150,11 +159,14 @@ class EamsWebActivity : BaseActivity() {
         }
 
         // JS 桥只在这里注入一次；来源可信性改在 Bridge 每个方法里按当前地址校验。
-        if (!examMode) binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
+        binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
 
         binding.webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                val safeUrl = EamsImportLog.sanitizeUrl(url.orEmpty())
+                diagSession.setCurrentUrl(safeUrl)
+                diagSession.recordEvent("page_started", JSONObject().put("url", safeUrl))
                 if (examMode) {
                     cancelExamRequest()
                     examTerms = emptyList()
@@ -166,6 +178,15 @@ class EamsWebActivity : BaseActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                val safeUrl = EamsImportLog.sanitizeUrl(url.orEmpty())
+                diagSession.setCurrentUrl(safeUrl)
+                diagSession.recordEvent(
+                    "page_finished",
+                    JSONObject()
+                        .put("url", safeUrl)
+                        .put("title", view?.title.orEmpty().take(120))
+                        .put("hostAllowed", url != null && hostAllowed(url))
+                )
                 updateStepIndicator(url.orEmpty())
                 if (desktopMode) view?.let { injectDesktopViewportFix(it) }
                 if (!examMode && url != null && hostAllowed(url)) view?.evaluateJavascript(exportScript, null)
@@ -175,10 +196,63 @@ class EamsWebActivity : BaseActivity() {
                 }
             }
 
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = false
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val target = request?.url?.toString().orEmpty()
+                if (target.isNotBlank()) {
+                    diagSession.recordEvent(
+                        "navigate",
+                        JSONObject()
+                            .put("url", EamsImportLog.sanitizeUrl(target))
+                            .put("mainFrame", request?.isForMainFrame == true)
+                            .put("redirect", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) request?.isRedirect == true else false)
+                    )
+                }
+                return false
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                super.onReceivedError(view, request, error)
+                val reqUrl = request?.url?.toString().orEmpty()
+                if (request?.isForMainFrame == true || reqUrl.contains("/eams", ignoreCase = true)) {
+                    diagSession.recordEvent(
+                        "resource_error",
+                        JSONObject()
+                            .put("url", EamsImportLog.sanitizeUrl(reqUrl))
+                            .put("mainFrame", request?.isForMainFrame == true)
+                            .put("code", error?.errorCode ?: 0)
+                            .put("desc", error?.description?.toString().orEmpty().take(200))
+                    )
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                val reqUrl = request?.url?.toString().orEmpty()
+                if (request?.isForMainFrame == true || reqUrl.contains("/eams", ignoreCase = true)) {
+                    diagSession.recordEvent(
+                        "http_error",
+                        JSONObject()
+                            .put("url", EamsImportLog.sanitizeUrl(reqUrl))
+                            .put("mainFrame", request?.isForMainFrame == true)
+                            .put("status", errorResponse?.statusCode ?: 0)
+                            .put("reason", errorResponse?.reasonPhrase.orEmpty().take(120))
+                    )
+                }
+            }
 
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                 handler?.cancel()
+                diagSession.recordEvent(
+                    "ssl_error",
+                    JSONObject()
+                        .put("primaryError", error?.primaryError ?: -1)
+                        .put("url", EamsImportLog.sanitizeUrl(error?.url.orEmpty()))
+                )
+                diagSession.recordOutcome("error", getString(R.string.eams_ssl_title))
                 Ui.alert(
                     this@EamsWebActivity,
                     getString(R.string.eams_ssl_title),
@@ -191,6 +265,20 @@ class EamsWebActivity : BaseActivity() {
                 if (examMode && (examBusy || examTerm != null)) return
                 binding.progress.progress = newProgress
                 binding.progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                val level = consoleMessage?.messageLevel()
+                if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
+                    diagSession.recordEvent(
+                        "console_${level.name.lowercase()}",
+                        JSONObject()
+                            .put("msg", consoleMessage.message().orEmpty().take(300))
+                            .put("src", EamsImportLog.sanitizeUrl(consoleMessage.sourceId().orEmpty()))
+                            .put("line", consoleMessage.lineNumber())
+                    )
+                }
+                return super.onConsoleMessage(consoleMessage)
             }
         }
     }
@@ -251,7 +339,10 @@ class EamsWebActivity : BaseActivity() {
      * 底部「导入课表」：脚本没注入时先补注入再跑。
      */
     private fun manualRun() {
-        if (!hostAllowed(binding.webView.url.orEmpty())) {
+        val currentUrl = binding.webView.url.orEmpty()
+        diagSession.recordEvent("manual_run", JSONObject().put("url", EamsImportLog.sanitizeUrl(currentUrl)))
+        if (!hostAllowed(currentUrl)) {
+            diagSession.recordOutcome("error", getString(R.string.eams_untrusted_page))
             Ui.toastError(this, getString(R.string.eams_untrusted_page))
             return
         }
@@ -260,6 +351,7 @@ class EamsWebActivity : BaseActivity() {
             return
         }
         binding.webView.evaluateJavascript("!!(window.ZSJExport && window.ZSJExport.run)") { ready ->
+            diagSession.recordEvent("script_ready_check", JSONObject().put("ready", ready.orEmpty()))
             if (ready == "true") {
                 binding.webView.evaluateJavascript("window.ZSJExport.run()", null)
             } else {
@@ -352,11 +444,16 @@ class EamsWebActivity : BaseActivity() {
         if (error.isEmpty()) {
             if (term != null && data != null && EamsTerm.fromJson(data.optJSONObject("term"))?.matches(term) == true &&
                 data.optJSONArray("exams") != null) {
+                diagSession.recordOutcome("success")
                 deliver(data.toString())
                 return
             }
             if (term == null && installExamTerms(data)) return
         }
+        diagSession.recordOutcome(
+            if (data == null) "timeout" else "error",
+            error.ifBlank { if (term == null) "exam_terms_failed" else "exam_read_failed" }
+        )
         if (error == "session" && term != null) {
             examPageReady = false
             examTerms = emptyList()
@@ -441,6 +538,7 @@ class EamsWebActivity : BaseActivity() {
 
     private fun toggleMode() {
         desktopMode = !desktopMode
+        diagSession.setDesktopMode(desktopMode)
         applyMode()
         binding.webView.reload()
         Ui.toast(this, getString(if (desktopMode) R.string.eams_mode_desktop else R.string.eams_mode_mobile))
@@ -455,6 +553,8 @@ class EamsWebActivity : BaseActivity() {
         if (delivered) return
         delivered = true
         cancelWatchdog()
+        // 解析成功后也把完整原始日志落盘，进入导入预览页发现数据异常时仍可上报或导出。
+        EamsImportLog.saveLastLocally(diagSession.buildPayload(webView = binding.webView))
         setResult(RESULT_OK, Intent().putExtra(EXTRA_JSON, json))
         finish()
     }
@@ -468,6 +568,45 @@ class EamsWebActivity : BaseActivity() {
 
     private fun cancelWatchdog() = watchdog.removeCallbacks(watchdogRunnable)
 
+    /** 尝试从当前 WebView 补充抓取一份实时 DOM 快照与兜底 trace，超时 1.5s 直接用已有数据。 */
+    private fun collectDiagnosticPayload(onReady: (JSONObject) -> Unit) {
+        if (!currentPageTrusted()) {
+            onReady(diagSession.buildPayload(webView = binding.webView))
+            return
+        }
+        var done = false
+        fun finishWith(snapshot: JSONObject?) {
+            if (done || isFinishing || isDestroyed) return
+            done = true
+            onReady(diagSession.buildPayload(liveSnapshot = snapshot, webView = binding.webView))
+        }
+        val fallback = Runnable { finishWith(null) }
+        watchdog.postDelayed(fallback, 1_500L)
+        val probe = """
+            (function(){
+              try {
+                var snap = window.ZSJExport && window.ZSJExport.captureSnapshot ? window.ZSJExport.captureSnapshot() : {
+                  href: location.href,
+                  title: document.title || '',
+                  readyState: document.readyState || '',
+                  documentHtml: (document.documentElement ? document.documentElement.outerHTML : '').slice(0, 200000)
+                };
+                var last = window.ZSJExport && window.ZSJExport.__lastTrace ? window.ZSJExport.__lastTrace : null;
+                return { snapshot: snap, lastTrace: last };
+              } catch (e) {
+                return { captureError: String(e) };
+              }
+            })()
+        """.trimIndent()
+        binding.webView.evaluateJavascript(probe) { raw ->
+            watchdog.removeCallbacks(fallback)
+            val parsed = raw?.takeIf { it.isNotBlank() && it != "null" && it.length <= MAX_BRIDGE_CHARS }
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            parsed?.optJSONObject("lastTrace")?.let { diagSession.setJsTrace(it.toString()) }
+            finishWith(parsed?.optJSONObject("snapshot") ?: parsed)
+        }
+    }
+
     /** JS 桥：方法名需与注入脚本中的 window.ZSJBridge 调用一致（R8 已在 proguard 保留）。 */
     private inner class Bridge {
         @JavascriptInterface
@@ -476,17 +615,24 @@ class EamsWebActivity : BaseActivity() {
                 if (examMode || !currentPageTrusted()) return@runOnUiThread
                 cancelWatchdog()
                 when {
-                    json.isBlank() -> Ui.alert(
-                        this@EamsWebActivity,
-                        getString(R.string.eams_parse_failed_title),
-                        getString(R.string.eams_result_empty)
-                    )
-                    json.length > MAX_BRIDGE_CHARS -> Ui.alert(
-                        this@EamsWebActivity,
-                        getString(R.string.eams_parse_failed_title),
-                        getString(R.string.eams_result_too_large)
-                    )
-                    else -> deliver(json)
+                    json.isBlank() -> {
+                        diagSession.recordOutcome("error", getString(R.string.eams_result_empty))
+                        diagnosticFlow.showFailureDialog(
+                            getString(R.string.eams_parse_failed_title),
+                            getString(R.string.eams_result_empty)
+                        )
+                    }
+                    json.length > MAX_BRIDGE_CHARS -> {
+                        diagSession.recordOutcome("error", getString(R.string.eams_result_too_large))
+                        diagnosticFlow.showFailureDialog(
+                            getString(R.string.eams_parse_failed_title),
+                            getString(R.string.eams_result_too_large)
+                        )
+                    }
+                    else -> {
+                        diagSession.recordOutcome("success")
+                        deliver(json)
+                    }
                 }
             }
         }
@@ -494,12 +640,13 @@ class EamsWebActivity : BaseActivity() {
         @JavascriptInterface
         fun onError(message: String) {
             runOnUiThread {
-                if (!currentPageTrusted()) return@runOnUiThread
+                if (examMode || !currentPageTrusted()) return@runOnUiThread
                 cancelWatchdog()
-                Ui.alert(
-                    this@EamsWebActivity,
+                val reason = message.ifBlank { getString(R.string.eams_error_unknown) }
+                diagSession.recordOutcome("error", reason)
+                diagnosticFlow.showFailureDialog(
                     getString(R.string.eams_parse_failed_title),
-                    getString(R.string.eams_parse_error, message.ifBlank { getString(R.string.eams_error_unknown) })
+                    getString(R.string.eams_parse_error, reason)
                 )
             }
         }
@@ -508,9 +655,20 @@ class EamsWebActivity : BaseActivity() {
         fun onLog(message: String) {
             runOnUiThread {
                 if (!currentPageTrusted()) return@runOnUiThread
+                diagSession.recordEvent("js_log", JSONObject().put("message", message.take(200)))
                 if (message == "start") {
                     Ui.toastLoading(this@EamsWebActivity, getString(R.string.eams_parsing))
                     startWatchdog()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onDiagnostic(json: String) {
+            runOnUiThread {
+                if (!currentPageTrusted()) return@runOnUiThread
+                if (json.isNotBlank() && json.length <= MAX_BRIDGE_CHARS) {
+                    diagSession.setJsTrace(json)
                 }
             }
         }

@@ -15,13 +15,20 @@ function check(name, cond, extra) {
 ;(async () => {
   // 应用更新分发：临时目录里放 release.json + 假 APK，验证版本信息与下载链路
   const appFilesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhusijiao-app-'))
+  const diagnosticsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhusijiao-diag-'))
+  const diagAdminToken = 'smoke-diag-admin-token-0123456789'
   fs.writeFileSync(path.join(appFilesDir, 'release.json'), JSON.stringify({
     versionCode: 2, versionName: '1.1.0', changelog: '测试更新', fileName: 'app-1.1.0.apk'
   }))
   fs.writeFileSync(path.join(appFilesDir, 'app-1.1.0.apk'), 'apk-bytes')
 
   const config = readConfig({
-    NODE_ENV: 'development', DATABASE_PATH: ':memory:', ENABLE_DEVICE_AUTH: 'true', APP_FILES_DIR: appFilesDir
+    NODE_ENV: 'development',
+    DATABASE_PATH: ':memory:',
+    ENABLE_DEVICE_AUTH: 'true',
+    APP_FILES_DIR: appFilesDir,
+    DIAGNOSTICS_DIR: diagnosticsDir,
+    DIAGNOSTICS_ADMIN_TOKEN: diagAdminToken
   })
   const db = openDatabase(':memory:')
   const app = buildApp({ config, db, logger: false })
@@ -435,7 +442,62 @@ function check(name, cond, extra) {
   await call(tB, 'DELETE', '/api/v1/me')
   check('情侣：对方注销后自动变为未绑定', (await coupleOf(tA)).bound === false)
 
+  // ===== 教务导入诊断日志 =====
+  const diagReport = await call(tA, 'POST', '/api/v1/diagnostics/eams-import', {
+    kind: 'course',
+    status: 'error',
+    errorMessage: '没读到学生或学期信息',
+    env: { appVersion: '1.2.35 (38)' },
+    requests: [{ url: 'https://eams.example/courseTableForStd.action', status: 200, body: '<html>raw</html>' }]
+  })
+  const diagId = diagReport.json().diagnostic && diagReport.json().diagnostic.id
+  check('诊断日志：上报成功并返回唯一 ID', diagReport.statusCode === 201 && /^IMP-\d{6}-[A-Z0-9]{6}$/.test(diagId || ''))
+
+  const diagListUser = await call(tA, 'GET', '/api/v1/diagnostics/eams-import')
+  check('诊断日志：用户可列出自己上报的日志', diagListUser.statusCode === 200 &&
+    diagListUser.json().diagnostics.some((d) => d.id === diagId))
+
+  const diagAdminUnauth = await app.inject({ method: 'GET', url: `/api/v1/admin/diagnostics/eams-import/${diagId}` })
+  check('诊断日志：管理员接口无 token 被拒绝', diagAdminUnauth.statusCode === 401)
+
+  const diagAdminList = await app.inject({
+    method: 'GET',
+    url: '/api/v1/admin/diagnostics/eams-import',
+    headers: { authorization: `Bearer ${diagAdminToken}` }
+  })
+  check('诊断日志：管理员可列出诊断记录', diagAdminList.statusCode === 200 &&
+    diagAdminList.json().diagnostics.some((d) => d.id === diagId))
+
+  const diagAdminGet = await app.inject({
+    method: 'GET',
+    url: `/api/v1/admin/diagnostics/eams-import/${diagId}?download=1`,
+    headers: { 'x-diagnostics-token': diagAdminToken }
+  })
+  const diagEnvelope = diagAdminGet.statusCode === 200 ? diagAdminGet.json() : {}
+  check('诊断日志：管理员可下载完整原始 JSON', diagAdminGet.statusCode === 200 &&
+    String(diagAdminGet.headers['content-disposition'] || '').includes(`${diagId}.json`) &&
+    diagEnvelope.diagnosticId === diagId &&
+    diagEnvelope.payload && diagEnvelope.payload.requests[0].body === '<html>raw</html>')
+
+  const tDiagOther = (await app.inject({
+    method: 'POST', url: '/api/v1/auth/device', payload: { deviceId: 'device-diag-other-user-9999' }
+  })).json().token
+  const diagDeleteOther = await call(tDiagOther, 'DELETE', `/api/v1/diagnostics/eams-import/${diagId}`)
+  check('诊断日志：其他用户不能删除本人上报的日志', diagDeleteOther.statusCode === 404)
+
+  const diagDeleteSelf = await call(tA, 'DELETE', `/api/v1/diagnostics/eams-import/${diagId}`)
+  const diagAfterDelete = await app.inject({
+    method: 'GET',
+    url: `/api/v1/admin/diagnostics/eams-import/${diagId}`,
+    headers: { authorization: `Bearer ${diagAdminToken}` }
+  })
+  check('诊断日志：用户可随时删除自己上报的日志且落盘文件被清理',
+    diagDeleteSelf.statusCode === 204 &&
+    diagAfterDelete.statusCode === 404 &&
+    !fs.existsSync(path.join(diagnosticsDir, `${diagId}.json.gz`)))
+
   fs.rmSync(appFilesDir, { recursive: true, force: true })
+  fs.rmSync(diagnosticsDir, { recursive: true, force: true })
   await app.close()
   console.log(process.exitCode ? '\n存在失败项' : '\n全部通过')
 })().catch((e) => { console.error('SMOKE FAIL', e); process.exit(1) })
