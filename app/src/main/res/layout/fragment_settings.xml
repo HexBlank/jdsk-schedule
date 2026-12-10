@@ -84,6 +84,53 @@
                     android:layout_marginStart="48dp" />
 
                 <LinearLayout
+                    android:id="@+id/menuEamsAutomation"
+                    style="@style/FormRow"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        style="@style/FormRowIcon"
+                        android:src="@drawable/ic_nav_schedule" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/eams_automation_title" />
+
+                    <TextView style="@style/FormRowChevron" />
+                </LinearLayout>
+
+                <View
+                    style="@style/FormDivider"
+                    android:layout_marginStart="48dp" />
+
+                <LinearLayout
+                    android:id="@+id/menuFreeRooms"
+                    style="@style/FormRow"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:visibility="gone">
+
+                    <ImageView style="@style/FormRowIcon" android:src="@drawable/ic_nav_schedule" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/free_rooms_title" />
+
+                    <TextView style="@style/FormRowChevron" />
+                </LinearLayout>
+
+                <View
+                    android:id="@+id/freeRoomsDivider"
+                    style="@style/FormDivider"
+                    android:layout_marginStart="48dp"
+                    android:visibility="gone" />
+
+                <LinearLayout
                     android:id="@+id/menuLeave"
                     style="@style/FormRow"
                     android:clickable="true"

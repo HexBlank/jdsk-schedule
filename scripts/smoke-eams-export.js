@@ -46,12 +46,14 @@ function makeElement(tag) {
   return el
 }
 
-function run({ withBridge }) {
+function run({ withBridge, automatic = false, expired = false }) {
   const body = makeElement('body')
   const calls = { onSchedule: [], onError: [], onLog: [] }
+  const location = new URL('https://webvpn.example.edu.cn/http/abc/eams/home.action')
 
   const documentMock = {
     body,
+    location,
     documentElement: { outerHTML: '<html></html>' },
     cookie: '',
     createElement: makeElement,
@@ -63,14 +65,17 @@ function run({ withBridge }) {
   }
 
   const windowMock = {
-    location: { href: 'https://webvpn.example.edu.cn/http/abc/eams/home.action', search: '' },
+    location,
     document: documentMock,
     URL,
     Promise,
+    ZSJAutoRefresh: automatic,
+    DOMParser: class { parseFromString() { return { querySelector: () => null } } },
     fetch: (url) => Promise.resolve({
       ok: true,
       status: 200,
-      text: () => Promise.resolve(/courseTable\.action/.test(url) ? COURSE_HTML : STUDENT_HTML)
+      text: () => Promise.resolve(expired ? '<html>登录</html>' :
+        /courseTable\.action/.test(url) ? COURSE_HTML : /dataQuery/.test(url) ? '42' : STUDENT_HTML)
     })
   }
   windowMock.window = windowMock
@@ -89,13 +94,15 @@ function run({ withBridge }) {
   vm.runInContext(SCRIPT, ctx)
 
   return new Promise((resolve) => {
-    ctx.window.ZSJExport.run()
+    if (automatic) ctx.window.ZSJExport.requestScheduleData()
+    else ctx.window.ZSJExport.run()
     // 两次 fetch + 若干 then，留够微任务轮转
     setImmediate(() => setImmediate(() => setImmediate(() => {
       const panel = documentMock.getElementById('zsj-export-panel')
       resolve({
         calls,
-        button: ctx.window.ZSJExport.__button.textContent,
+        button: ctx.window.ZSJExport.__button?.textContent,
+        automaticResult: ctx.window.ZSJScheduleRequest?.result,
         panelTitle: panel ? panel.children[0].textContent : null,
         panelJson: panel ? (panel.children.find((c) => c.tagName === 'textarea') || {}).value : null
       })
@@ -122,6 +129,13 @@ function run({ withBridge }) {
   check('桥失效：不再谎称已读取', !/^已读取/.test(broken.button), broken.button)
   check('桥失效：弹出兜底卡片', !!broken.panelTitle, broken.panelTitle)
   check('桥失效：卡片里带着可复制的 JSON', !!broken.panelJson && JSON.parse(broken.panelJson).courses.length === 2)
+
+  const automatic = await run({ withBridge: false, automatic: true })
+  check('自动刷新复用解析，返回课程和学期', automatic.automaticResult?.courses.length === 2 &&
+    automatic.automaticResult?.eamsTerm.semesterId === '88')
+  check('自动刷新无需网页按钮或 JS 桥', !automatic.button && !automatic.panelTitle)
+  const expired = await run({ withBridge: false, automatic: true, expired: true })
+  check('登录态失效不会被当成空课表', expired.automaticResult?.error === true)
 
   console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`)
   process.exit(failed === 0 ? 0 : 1)

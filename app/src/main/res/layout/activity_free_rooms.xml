@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <com.zhusijiao.app.ui.common.AppHeader
+        android:id="@+id/header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <LinearLayout
+        style="@style/FormGroup"
+        android:layout_marginStart="@dimen/page_padding"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="@dimen/page_padding">
+
+        <LinearLayout
+            android:id="@+id/campusRow"
+            style="@style/FormRow"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                style="@style/FormRowLabel"
+                android:text="@string/free_rooms_campus" />
+
+            <TextView
+                android:id="@+id/campusValue"
+                style="@style/FormRowValue" />
+
+            <TextView style="@style/FormRowChevron" />
+        </LinearLayout>
+
+        <View style="@style/FormDivider" />
+
+        <LinearLayout style="@style/FormRow">
+            <TextView
+                android:id="@+id/dateValue"
+                style="@style/FormRowLabel"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_menu_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical" />
+
+            <TextView
+                android:id="@+id/timeValue"
+                style="@style/FormRowLabel"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_menu_row"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:textColor="@color/accent_strong" />
+
+            <TextView style="@style/FormRowChevron" />
+        </LinearLayout>
+
+        <View
+            android:id="@+id/searchDivider"
+            style="@style/FormDivider"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/search"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@android:color/transparent"
+            android:hint="@string/free_rooms_search"
+            android:imeOptions="actionDone"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:singleLine="true"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_secondary"
+            android:textSize="@dimen/text_body"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:paddingStart="@dimen/page_padding"
+        android:paddingTop="12dp"
+        android:paddingEnd="@dimen/page_padding"
+        android:paddingBottom="8dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="@dimen/text_hint" />
+
+    <LinearLayout
+        android:id="@+id/statusActions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/statusAction"
+            style="@style/GhostButton"
+            android:layout_width="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/copyLog"
+            style="@style/GhostButton"
+            android:layout_width="wrap_content"
+            android:text="@string/sync_copy_log" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/resultsHost"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/scroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/page_padding"
+            android:paddingEnd="@dimen/page_padding"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout android:id="@+id/results" style="@style/FormGroup" />
+
+                <TextView
+                    android:id="@+id/more"
+                    style="@style/GhostButton"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/free_rooms_more"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+    </FrameLayout>
+</LinearLayout>

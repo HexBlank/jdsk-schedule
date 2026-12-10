@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    style="@style/SheetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_sheet"
+    android:orientation="vertical">
+
+    <View style="@style/SheetHandle" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:text="@string/eams_automation_title"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/text_subtitle"
+        android:textStyle="bold" />
+
+    <LinearLayout style="@style/FormGroup">
+
+        <LinearLayout
+            android:id="@+id/refreshRow"
+            style="@style/FormRow"
+            android:importantForAccessibility="no"
+            tools:ignore="KeyboardInaccessibleWidget">
+
+            <TextView
+                style="@style/FormRowLabel"
+                android:text="@string/eams_auto_refresh" />
+
+            <TextView android:id="@+id/refreshStatus" style="@style/FormRowValue" />
+
+            <com.zhusijiao.app.ui.common.ToggleView
+                android:id="@+id/refreshToggle"
+                android:layout_width="50dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/eams_auto_refresh" />
+        </LinearLayout>
+
+        <View style="@style/FormDivider" />
+
+        <LinearLayout
+            android:id="@+id/loginRow"
+            style="@style/FormRow"
+            android:importantForAccessibility="no"
+            tools:ignore="KeyboardInaccessibleWidget">
+
+            <TextView
+                style="@style/FormRowLabel"
+                android:text="@string/eams_auto_login" />
+
+            <TextView android:id="@+id/loginStatus" style="@style/FormRowValue" />
+
+            <com.zhusijiao.app.ui.common.ToggleView
+                android:id="@+id/loginToggle"
+                android:layout_width="50dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/eams_auto_login" />
+        </LinearLayout>
+
+        <View style="@style/FormDivider" />
+
+        <LinearLayout
+            android:id="@+id/passwordRow"
+            style="@style/FormRow"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView style="@style/FormRowLabel" android:text="@string/eams_password" />
+
+            <TextView android:id="@+id/passwordState" style="@style/FormRowValue" />
+
+            <TextView style="@style/FormRowChevron" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

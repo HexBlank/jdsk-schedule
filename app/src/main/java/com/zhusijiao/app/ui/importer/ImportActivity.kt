@@ -1,5 +1,6 @@
 package com.zhusijiao.app.ui.importer
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -52,6 +53,7 @@ class ImportActivity : BaseActivity() {
     private var overwriteSelected = false
     /** 当前内容来自哪里（「来自教务系统」「来自剪贴板」或文件名），显示在结果页顶部那一行。 */
     private var sourceLabel = ""
+    private var automaticPreview = false
 
     private val dayNames = listOf("一", "二", "三", "四", "五", "六", "日")
 
@@ -62,6 +64,7 @@ class ImportActivity : BaseActivity() {
                 // 走到这里说明教务页宣称成功却没带回内容，给一句话，别让页面看着像没点过
                 Ui.toastError(this, getString(R.string.import_eams_empty))
             } else {
+                result.data?.getStringExtra(EamsWebActivity.EXTRA_COURSE_PAGE)?.let { Prefs.eamsCoursePage = it }
                 binding.sourceInput.setText(json)
                 sourceLabel = getString(R.string.import_source_eams)
                 parseSource()
@@ -107,9 +110,27 @@ class ImportActivity : BaseActivity() {
         binding.datePicker.setOnClickListener { pickDate() }
         binding.saveBtn.setOnClickListener { save() }
 
+        if (intent.getBooleanExtra(EXTRA_EAMS_PREVIEW, false)) {
+            val preview = pendingEamsPreview.also { pendingEamsPreview = null }
+            if (preview != null) {
+                automaticPreview = true
+                overwriteTarget = preview.target
+                val importedTerm = preview.schedule.eamsTerm
+                // 跨学期或旧课表缺少学期标识时默认新建，覆盖始终由用户选择。
+                overwriteSelected = importedTerm != null && preview.target?.eamsTerm?.matches(importedTerm) == true
+                parsed = preview.schedule
+                sourceLabel = getString(R.string.import_source_eams)
+                renderResult(preview.schedule)
+                return
+            }
+        }
+
         if (requestedTargetId.isNotBlank()) {
             targetLookupPending = true
             loadOverwriteTarget(showError = explicitTargetId.isNotBlank())
+        }
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_MANUAL_EAMS, false)) {
+            eamsLauncher.launch(Intent(this, EamsWebActivity::class.java))
         }
     }
 
@@ -223,6 +244,7 @@ class ImportActivity : BaseActivity() {
                 }
                 parsed = result
                 backup = restored
+                automaticPreview = false
                 if (sourceLabel.isBlank()) sourceLabel = getString(R.string.import_source_pasted)
                 renderResult(result)
             } catch (e: Exception) {
@@ -343,11 +365,12 @@ class ImportActivity : BaseActivity() {
         }
         val weeks = binding.weeksStepper.value
         val target = overwriteTarget?.takeIf { overwriteSelected && backup == null }
-        if (target != null && target.adjustments.isNotEmpty()) {
+        if (target != null && (automaticPreview || target.adjustments.isNotEmpty())) {
             Ui.confirm(
                 this,
                 getString(R.string.import_overwrite_confirm_title),
-                getString(R.string.import_overwrite_confirm_content, target.name, target.adjustments.size),
+                if (automaticPreview) getString(R.string.eams_preview_confirmation, target.name)
+                else getString(R.string.import_overwrite_confirm_content, target.name, target.adjustments.size),
                 confirmText = getString(R.string.import_overwrite_confirm)
             ) { performSave(p, name, weeks, target) }
             return
@@ -414,6 +437,22 @@ class ImportActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_ID = "id"
+        private const val EXTRA_EAMS_PREVIEW = "eamsPreview"
+        private const val EXTRA_MANUAL_EAMS = "manualEams"
+        // 只在同一进程交接预览，避免把整份课表放进 Intent 或系统保存的页面状态。
+        private var pendingEamsPreview: EamsPreview? = null
+
+        private data class EamsPreview(val schedule: ParsedSchedule, val target: Schedule?)
+
+        internal fun openEamsPreview(activity: Activity, schedule: ParsedSchedule, target: Schedule?) {
+            pendingEamsPreview = EamsPreview(schedule, target)
+            activity.startActivity(Intent(activity, ImportActivity::class.java).putExtra(EXTRA_EAMS_PREVIEW, true))
+        }
+
+        internal fun openManualEams(activity: Activity) {
+            activity.startActivity(Intent(activity, ImportActivity::class.java).putExtra(EXTRA_MANUAL_EAMS, true))
+        }
+
         private const val MAX_BYTES = (1.8 * 1024 * 1024).toLong()
         /** 与 ScheduleValidator 的总周数上限一致。 */
         private const val MAX_WEEKS = 30

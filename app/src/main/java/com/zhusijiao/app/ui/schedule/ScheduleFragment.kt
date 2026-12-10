@@ -65,6 +65,8 @@ import com.zhusijiao.app.ui.common.RescheduleSheet
 import com.zhusijiao.app.ui.common.WeekPickerSheet
 import com.zhusijiao.app.ui.course.CourseEditorActivity
 import com.zhusijiao.app.ui.eams.EamsWebActivity
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
+import com.zhusijiao.app.ui.eams.rooms.FreeRoomsActivity
 import com.zhusijiao.app.ui.event.EventEditorActivity
 import com.zhusijiao.app.ui.importer.ImportActivity
 import com.zhusijiao.app.ui.join.JoinActivity
@@ -1203,6 +1205,9 @@ class ScheduleFragment : Fragment(), Refreshable {
                     .putExtra(EamsWebActivity.EXTRA_EXAMS, true)
                     .putExtra(EamsWebActivity.EXTRA_EXAM_TERM, current.eamsTerm?.toJson()?.toString()))
             })
+            if (EamsAutomation.freeRoomsAvailable) add(ActionSheet.Item(getString(R.string.free_rooms_title), R.drawable.ic_nav_schedule, group = 0) {
+                startActivity(Intent(requireContext(), FreeRoomsActivity::class.java))
+            })
             if (current.isOwner && isTeachingWeek) add(ActionSheet.Item(getString(R.string.holiday_title), R.drawable.ic_menu_holiday, group = 1) {
                 showHolidaySheet(currentWeek, day)
             })
@@ -1492,7 +1497,11 @@ class ScheduleFragment : Fragment(), Refreshable {
                     applyUpdatedSchedule(updated)
                     holidaySheet?.applySchedule(schedule ?: updated)
                 }
-                if (afterSave == null) Ui.toastSuccess(requireContext(), successMessage(updated)) else afterSave(updated)
+                if (afterSave == null) {
+                    Ui.toastSuccess(requireContext(), successMessage(updated))
+                } else {
+                    afterSave(updated)
+                }
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 holidaySheet?.setSaving(false)

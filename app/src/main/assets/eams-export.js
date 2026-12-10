@@ -460,31 +460,45 @@
     }
   }
 
+  function readSchedule() {
+    return studentInfo().then(function (info) {
+      return fetchCourseTable(info).then(function (html) {
+        var parsed = parse(html);
+        return {
+          format: 'zhusijiao-schedule', version: 1, school: '',
+          name: '我的课表', semesterStart: '', totalWeeks: parsed.totalWeeks,
+          timeSlots: TIME_SLOTS, courses: parsed.courses, eamsTerm: info.term
+        };
+      });
+    });
+  }
+
+  function requestScheduleData() {
+    var operation = {result: null};
+    window.ZSJScheduleRequest = operation;
+    readSchedule().then(function (schedule) {
+      operation.result = schedule;
+    }).catch(function () {
+      operation.result = {error: true};
+    });
+  }
+
   function run() {
     var button = window.ZSJExport.__button;
     removePanel();
     if (button) { button.disabled = true; button.textContent = '正在读取课表…'; }
     bridge('onLog', 'start');
-    studentInfo()
-      .then(function (info) {
-        return fetchCourseTable(info).then(function (html) { return {parsed: parse(html), term: info.term}; });
-      })
-      .then(function (result) {
-        var parsed = result.parsed;
-        var pkg = {
-          format: 'zhusijiao-schedule', version: 1, school: '',
-          name: '我的课表', semesterStart: '', totalWeeks: parsed.totalWeeks,
-          timeSlots: TIME_SLOTS, courses: parsed.courses, eamsTerm: result.term
-        };
+    readSchedule()
+      .then(function (pkg) {
         var json = JSON.stringify(pkg);
         if (bridge('onSchedule', json)) {
-          if (button) button.textContent = '已读取 ' + parsed.courses.length + ' 个时段';
+          if (button) button.textContent = '已读取 ' + pkg.courses.length + ' 个时段';
           return;
         }
         // 读到了但交不回 App（桥失效）：把数据直接交到用户手里，别让人卡在「读完没反应」
         if (button) button.textContent = '读到了，请按提示操作';
         showPanel(
-          '课表已读到 ' + parsed.courses.length + ' 个时段，但没能自动交回 App',
+          '课表已读到 ' + pkg.courses.length + ' 个时段，但没能自动交回 App',
           '点下面的「复制课表数据」，回到 App 的导入页点「读取剪贴板」就能接着导入。\n'
             + '复制没反应时，可以长按下面的文本框全选再复制。',
           json
@@ -514,7 +528,7 @@
   }
 
   function installButton() {
-    if (!document.body || window.ZSJExamMode) return;
+    if (!document.body || window.ZSJExamMode || window.ZSJAutoRefresh) return;
     var existing = document.getElementById('zsj-export-btn');
     if (existing) { window.ZSJExport.__button = existing; return; }
     var button = document.createElement('button');
@@ -530,6 +544,9 @@
     window.ZSJExport.__button = button;
   }
 
-  window.ZSJExport = { __installed: true, run: run, requestExamData: requestExamData, installButton: installButton, __button: null };
+  window.ZSJExport = {
+    __installed: true, run: run, requestExamData: requestExamData, requestScheduleData: requestScheduleData,
+    installButton: installButton, __button: null
+  };
   installButton();
 })();

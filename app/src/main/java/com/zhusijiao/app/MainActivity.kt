@@ -17,12 +17,18 @@ import com.zhusijiao.app.data.UpdateCheck
 import com.zhusijiao.app.util.Ui
 import kotlinx.coroutines.launch
 import com.zhusijiao.app.ui.common.BaseActivity
+import com.zhusijiao.app.ui.common.AppToast
 import com.zhusijiao.app.ui.common.BottomNavView
 import com.zhusijiao.app.ui.common.Refreshable
 import com.zhusijiao.app.ui.couple.CoupleFragment
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
+import com.zhusijiao.app.ui.eams.automation.EamsAutoLogin
+import com.zhusijiao.app.ui.eams.automation.EamsAutoRefresh
+import com.zhusijiao.app.ui.importer.ImportActivity
 import com.zhusijiao.app.ui.library.LibraryFragment
 import com.zhusijiao.app.ui.schedule.ScheduleFragment
 import com.zhusijiao.app.ui.settings.SettingsFragment
+import kotlinx.coroutines.Job
 
 /**
  * 主界面：承载底部导航的页签（课表 / 我们 / 课表库 / 设置），「我们」只在绑定情侣课表后出现。
@@ -37,6 +43,7 @@ class MainActivity : BaseActivity() {
     private lateinit var libraryFragment: LibraryFragment
     private lateinit var settingsFragment: SettingsFragment
     private var active: Fragment? = null
+    private var eamsCheck: Job? = null
 
     /** 首次安装时安装时间与最近更新时间相同；不同说明是从旧版本升级上来的。 */
     private fun wasUpdatedFromOlderVersion(): Boolean = try {
@@ -108,6 +115,44 @@ class MainActivity : BaseActivity() {
         super.onResume()
         syncCoupleTab()
         (active as? Refreshable)?.refresh()
+        maybeCheckEams()
+        lifecycleScope.launch {
+            EamsAutomation.reloadPolicy(ifExpired = true)
+            settingsFragment.refreshFreeRoomsEntry()
+        }
+    }
+
+    override fun onPause() {
+        eamsCheck?.cancel()
+        super.onPause()
+    }
+
+    private fun maybeCheckEams() {
+        if ((active !== scheduleFragment && active !== libraryFragment) ||
+            eamsCheck?.isActive == true || !EamsAutomation.checkDue()
+        ) return
+        eamsCheck = lifecycleScope.launch {
+            val login = EamsAutoLogin(this@MainActivity)
+            val refresh = EamsAutoRefresh(binding.root) { view, page ->
+                login.submitIfReady(view, page) { EamsAutomation.canRefresh }
+            }
+            val result = refresh.check()
+            if (!hasWindowFocus() || !EamsAutomation.canRefresh ||
+                (active !== scheduleFragment && active !== libraryFragment)
+            ) return@launch
+            when (result) {
+                is EamsAutoRefresh.Result.Preview ->
+                    ImportActivity.openEamsPreview(this@MainActivity, result.schedule, result.target)
+                EamsAutoRefresh.Result.NeedsLogin -> AppToast.show(
+                    this@MainActivity,
+                    getString(R.string.eams_login_required),
+                    action = AppToast.Action(getString(R.string.eams_login_action)) {
+                        ImportActivity.openManualEams(this@MainActivity)
+                    }
+                )
+                null -> Unit
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -212,6 +257,8 @@ class MainActivity : BaseActivity() {
         tx.commit()
         active = target
         (target as? Refreshable)?.refresh()
+        if (target === scheduleFragment || target === libraryFragment) maybeCheckEams()
+        else eamsCheck?.cancel()
     }
 
     /** View 动画不受系统「动画时长缩放」影响，所以用户关掉动画时这里自己判断、直接换页。 */

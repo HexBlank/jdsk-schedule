@@ -11,6 +11,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.zhusijiao.app.AppConfig
@@ -36,6 +37,10 @@ import com.zhusijiao.app.ui.common.Refreshable
 import com.zhusijiao.app.ui.common.ServerSheet
 import com.zhusijiao.app.ui.common.SupportSheet
 import com.zhusijiao.app.ui.couple.CoupleBindActivity
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
+import com.zhusijiao.app.ui.eams.automation.EamsAutomationSheet
+import com.zhusijiao.app.ui.eams.automation.EamsCredentials
+import com.zhusijiao.app.ui.eams.rooms.FreeRoomsActivity
 import com.zhusijiao.app.ui.reminder.ClassReminderActivity
 import com.zhusijiao.app.util.SyncLogClipboard
 import com.zhusijiao.app.util.Ui
@@ -51,6 +56,7 @@ class SettingsFragment : Fragment(), Refreshable {
 
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
+    private var eamsSheet: EamsAutomationSheet? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
@@ -69,6 +75,11 @@ class SettingsFragment : Fragment(), Refreshable {
         bindUpdateSection()
         bindAdvancedRow()
         bindAvailability()
+        binding.menuEamsAutomation.setOnClickListener {
+            eamsSheet = EamsAutomationSheet(requireActivity(), viewLifecycleOwner.lifecycleScope).also { it.show() }
+        }
+        binding.menuFreeRooms.setOnClickListener { startActivity(Intent(requireContext(), FreeRoomsActivity::class.java)) }
+        refreshFreeRoomsEntry()
         binding.settingsFooter.text = getString(R.string.settings_footer, BuildConfig.VERSION_NAME)
         binding.menuPrivacy.setOnClickListener {
             Ui.alert(requireContext(), getString(R.string.settings_privacy_title), getString(R.string.settings_privacy_content), getString(R.string.common_i_see))
@@ -93,6 +104,8 @@ class SettingsFragment : Fragment(), Refreshable {
             ) {
                 viewLifecycleOwner.lifecycleScope.launch {
                     try {
+                        EamsAutomation.clearLocalSettings()
+                        withContext(Dispatchers.IO) { EamsCredentials.delete() }
                         ApiClient.deleteAccount()
                         CookieManager.getInstance().removeAllCookies(null)
                         CookieManager.getInstance().flush()
@@ -113,6 +126,8 @@ class SettingsFragment : Fragment(), Refreshable {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        eamsSheet?.dismiss()
+        eamsSheet = null
         leaveFlow.dismiss()
         exportFlow.dismiss()
         _binding = null
@@ -126,7 +141,14 @@ class SettingsFragment : Fragment(), Refreshable {
             bindCoupleRow()
             bindAdvancedRow()
             bindAvailability()
+            refreshFreeRoomsEntry()
         }
+    }
+
+    internal fun refreshFreeRoomsEntry() {
+        val available = EamsAutomation.freeRoomsAvailable
+        _binding?.menuFreeRooms?.isVisible = available
+        _binding?.freeRoomsDivider?.isVisible = available
     }
 
     /**

@@ -44,6 +44,23 @@ function buildApp({ config, db, logger = true } = {}) {
 
   app.get('/healthz', async () => ({ ok: true, service: 'zhusijiao-api' }))
 
+  // 每台分发服务器独立配置，改文件立即生效。缺失或格式错误时停用自动操作。
+  app.get('/app/eams-automation.json', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    let flags
+    try {
+      const filename = path.join(config.appFilesDir, 'eams-automation.json')
+      flags = JSON.parse(await fs.promises.readFile(filename, 'utf8'))
+    } catch {
+      flags = null
+    }
+    return {
+      autoRefresh: flags?.autoRefresh === true,
+      autoLogin: flags?.autoLogin === true,
+      freeClassrooms: flags?.freeClassrooms === true
+    }
+  })
+
   app.get('/tools/schedule-export.user.js', async (request, reply) => {
     const filename = path.resolve(__dirname, '../scripts/schedule-export.user.js')
     reply.header('Cache-Control', 'public, max-age=300')

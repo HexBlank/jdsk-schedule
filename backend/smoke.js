@@ -30,6 +30,27 @@ function check(name, cond, extra) {
   const health = await app.inject({ method: 'GET', url: '/healthz' })
   check('healthz', health.statusCode === 200 && health.json().ok === true)
 
+  const automationUrl = '/app/eams-automation.json'
+  const automationFile = path.join(appFilesDir, 'eams-automation.json')
+  const disabled = await app.inject(automationUrl)
+  check('教务自动化默认关闭', disabled.json().autoRefresh === false &&
+    disabled.json().autoLogin === false && disabled.json().freeClassrooms === false &&
+    disabled.headers['cache-control'] === 'no-store')
+  fs.writeFileSync(automationFile, JSON.stringify({ autoRefresh: true, autoLogin: false }))
+  const refreshOnly = (await app.inject(automationUrl)).json()
+  fs.writeFileSync(automationFile, JSON.stringify({ autoRefresh: false, autoLogin: true }))
+  const loginOnly = (await app.inject(automationUrl)).json()
+  check('教务自动刷新和自动登录可分别关停', refreshOnly.autoRefresh === true &&
+    refreshOnly.autoLogin === false && loginOnly.autoRefresh === false && loginOnly.autoLogin === true)
+  fs.writeFileSync(automationFile, JSON.stringify({ freeClassrooms: true }))
+  const roomsOnly = (await app.inject(automationUrl)).json()
+  check('空闲教室可独立启用', roomsOnly.freeClassrooms === true &&
+    roomsOnly.autoRefresh === false && roomsOnly.autoLogin === false && loginOnly.freeClassrooms === false)
+  fs.writeFileSync(automationFile, '{')
+  const malformed = (await app.inject(automationUrl)).json()
+  check('教务自动化配置损坏时关闭', malformed.autoRefresh === false &&
+    malformed.autoLogin === false && malformed.freeClassrooms === false)
+
   const release = await app.inject({ method: 'GET', url: '/app/release.json' })
   check('版本信息 release.json', release.statusCode === 200 && release.json().versionName === '1.1.0')
 

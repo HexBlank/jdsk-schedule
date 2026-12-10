@@ -39,6 +39,7 @@ AGENTS.md
 # 运行时更新清单（含私有域名，不进版本库；模板见 release.example.json）
 backend/public/app/release-*.json
 backend/public/app/ch/*/release.json
+backend/public/app/eams-automation.json
 
 # 本机保留、不进开源仓库（仓库只保留根 README）
 LOCAL_ENV.example.md

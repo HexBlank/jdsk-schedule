@@ -18,6 +18,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -27,11 +28,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.zhusijiao.app.AppConfig
+import com.zhusijiao.app.data.Prefs
 import com.zhusijiao.app.R
 import com.zhusijiao.app.databinding.ActivityEamsWebBinding
 import com.zhusijiao.app.domain.EamsTerm
 import com.zhusijiao.app.ui.common.ActionSheet
 import com.zhusijiao.app.ui.common.BaseActivity
+import com.zhusijiao.app.ui.eams.automation.EamsSchoolPages
 import com.zhusijiao.app.util.Rpx
 import com.zhusijiao.app.util.Ui
 import org.json.JSONObject
@@ -46,6 +49,7 @@ class EamsWebActivity : BaseActivity() {
     private lateinit var binding: ActivityEamsWebBinding
     private var delivered = false
     private val examMode by lazy { intent.getBooleanExtra(EXTRA_EXAMS, false) }
+    private val sessionOnly by lazy { intent.getBooleanExtra(EXTRA_SESSION_ONLY, false) }
     private val expectedExamTerm by lazy {
         intent.getStringExtra(EXTRA_EXAM_TERM)?.let { raw ->
             runCatching { EamsTerm.fromJson(JSONObject(raw)) }.getOrNull()
@@ -97,6 +101,11 @@ class EamsWebActivity : BaseActivity() {
         }
         binding.header.addAction(modeToggle)
         binding.importActionBtn.setOnClickListener { manualRun() }
+        if (sessionOnly) {
+            binding.header.setTitle(getString(R.string.eams_login_required))
+            binding.bottomBar.visibility = View.GONE
+            binding.step3.visibility = View.GONE
+        }
         if (examMode) {
             examSelection = savedInstanceState?.getString(STATE_EXAM_SELECTION)
             binding.header.setTitle(getString(R.string.exam_import))
@@ -150,11 +159,14 @@ class EamsWebActivity : BaseActivity() {
         }
 
         // JS 桥只在这里注入一次；来源可信性改在 Bridge 每个方法里按当前地址校验。
-        if (!examMode) binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
+        if (!examMode && !sessionOnly) binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
 
         binding.webView.webViewClient = object : WebViewClient() {
+            private var sessionHttpError = false
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                sessionHttpError = false
                 if (examMode) {
                     cancelExamRequest()
                     examTerms = emptyList()
@@ -164,10 +176,25 @@ class EamsWebActivity : BaseActivity() {
                 }
             }
 
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+                if (sessionOnly && request.isForMainFrame) sessionHttpError = true
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 updateStepIndicator(url.orEmpty())
                 if (desktopMode) view?.let { injectDesktopViewportFix(it) }
+                if (sessionOnly) {
+                    val coursePage = url?.takeIf { !delivered && !sessionHttpError && it == view?.url }
+                        ?.let(EamsSchoolPages::coursePage)
+                    if (coursePage != null && Uri.parse(coursePage).lastPathSegment?.startsWith("login", ignoreCase = true) != true) {
+                        Prefs.eamsCoursePage = coursePage
+                        delivered = true
+                        setResult(RESULT_OK)
+                        finish()
+                    }
+                    return
+                }
                 if (!examMode && url != null && hostAllowed(url)) view?.evaluateJavascript(exportScript, null)
                 if (examMode && url == view?.url && isExamPage(url.orEmpty()) && !examPageReady) {
                     examPageReady = true
@@ -455,7 +482,12 @@ class EamsWebActivity : BaseActivity() {
         if (delivered) return
         delivered = true
         cancelWatchdog()
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_JSON, json))
+        val result = Intent().putExtra(EXTRA_JSON, json)
+        binding.webView.url?.let(Uri::parse)?.takeIf { it.pathSegments.contains("eams") && ';' !in it.path.orEmpty() }
+            ?.buildUpon()?.clearQuery()?.fragment(null)?.build()?.toString()?.let { page ->
+                result.putExtra(EXTRA_COURSE_PAGE, page)
+            }
+        setResult(RESULT_OK, result)
         finish()
     }
 
@@ -529,6 +561,8 @@ class EamsWebActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_JSON = "json"
+        internal const val EXTRA_COURSE_PAGE = "coursePage"
+        internal const val EXTRA_SESSION_ONLY = "sessionOnly"
         const val EXTRA_EXAMS = "exams"
         const val EXTRA_EXAM_TERM = "examTerm"
         private const val STATE_EXAM_SELECTION = "examSelection"

@@ -19,6 +19,7 @@ object Prefs {
 
     private const val FILE = "zhusijiao_prefs"
     private const val KEY_TOKEN = "zhusijiaoToken"
+    private const val KEY_EAMS_COURSE_PAGE = "eamsCoursePage"
     private const val KEY_ACTIVE = "activeScheduleId"
     private const val KEY_DEVICE = "deviceId"
     private const val KEY_LOCAL_SCHEDULES = "localSchedulesV1"
@@ -65,6 +66,11 @@ object Prefs {
     var token: String?
         get() = sp.getString(KEY_TOKEN, null)
         set(value) = sp.edit().putString(KEY_TOKEN, value).apply()
+
+    /** 上次成功读取课表的学校网页入口，保存时已移除查询参数和片段。 */
+    var eamsCoursePage: String?
+        get() = sp.getString(KEY_EAMS_COURSE_PAGE, null)
+        set(value) = sp.edit().putString(KEY_EAMS_COURSE_PAGE, value).apply()
 
     /** 当前课表。上课提醒只提醒当前课表，所以切换时要重排提醒。 */
     var activeScheduleId: String
