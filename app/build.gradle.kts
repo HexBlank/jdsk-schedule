@@ -23,8 +23,8 @@ android {
         applicationId = "com.zhusijiao.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 39
-        versionName = "1.2.36"
+        versionCode = 40
+        versionName = "1.2.37"
         resourceConfigurations += listOf("zh", "en")
         buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "DEV_AUTH_OPENID", "\"${devAuthOpenId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
