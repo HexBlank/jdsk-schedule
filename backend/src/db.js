@@ -76,6 +76,22 @@ function migrate(db) {
 
     CREATE INDEX IF NOT EXISTS idx_couple_members_couple ON couple_members(couple_id);
     CREATE INDEX IF NOT EXISTS idx_couple_members_schedule ON couple_members(current_schedule_id);
+
+    -- 教务导入诊断日志元信息；完整原始 JSON 以 gzip 落盘在 diagnosticsDir，支持用户随时删除与到期自动清理。
+    CREATE TABLE IF NOT EXISTS import_diagnostics (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'course',
+      status TEXT NOT NULL DEFAULT 'error',
+      app_version TEXT NOT NULL DEFAULT '',
+      error_message TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_import_diagnostics_user ON import_diagnostics(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_import_diagnostics_created ON import_diagnostics(created_at);
   `)
 }
 

@@ -207,9 +207,12 @@ object AppToast {
                 val h = host ?: return
                 if (h.activity.get() !== activity) return
                 val spec = current ?: return
-                carried = spec
-                carriedRemaining = hideAt - SystemClock.uptimeMillis()
-                carriedAt = SystemClock.uptimeMillis()
+                // 进行中提示绑定在当前页操作上，页面离开时直接收起，不跨页接续
+                if (spec.kind != Kind.LOADING) {
+                    carried = spec
+                    carriedRemaining = hideAt - SystemClock.uptimeMillis()
+                    carriedAt = SystemClock.uptimeMillis()
+                }
                 removeHost()
             }
 

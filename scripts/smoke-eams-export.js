@@ -46,9 +46,14 @@ function makeElement(tag) {
   return el
 }
 
-function run({ withBridge, automatic = false, expired = false }) {
+function run({ withBridge, automatic = false, expired = false, multi = false }) {
   const body = makeElement('body')
-  const calls = { onSchedule: [], onError: [], onLog: [] }
+  const calls = { onSchedule: [], onError: [], onLog: [], onProjects: [] }
+  const projects = ['本科', '微专业'].map((textContent, i) => ({
+    textContent,
+    className: i === 0 ? 'selected' : '',
+    getAttribute: () => '/eams/courseTableForStd!innerIndex.action?projectId=' + (i + 1)
+  }))
   const location = new URL('https://webvpn.example.edu.cn/http/abc/eams/home.action')
 
   const documentMock = {
@@ -70,12 +75,17 @@ function run({ withBridge, automatic = false, expired = false }) {
     URL,
     Promise,
     ZSJAutoRefresh: automatic,
-    DOMParser: class { parseFromString() { return { querySelector: () => null } } },
+    DOMParser: class {
+      parseFromString(html) {
+        return { querySelector: () => null, querySelectorAll: () => html.includes('navmenu') ? projects : [] }
+      }
+    },
     fetch: (url) => Promise.resolve({
       ok: true,
       status: 200,
       text: () => Promise.resolve(expired ? '<html>登录</html>' :
-        /courseTable\.action/.test(url) ? COURSE_HTML : /dataQuery/.test(url) ? '42' : STUDENT_HTML)
+        /courseTable\.action/.test(url) ? COURSE_HTML : /dataQuery/.test(url) ? '42' :
+          multi && /courseTableForStd\.action/.test(url) ? '<div class="navmenu"></div>' : STUDENT_HTML)
     })
   }
   windowMock.window = windowMock
@@ -83,7 +93,8 @@ function run({ withBridge, automatic = false, expired = false }) {
     windowMock.ZSJBridge = {
       onSchedule: (json) => calls.onSchedule.push(json),
       onError: (msg) => calls.onError.push(msg),
-      onLog: (msg) => calls.onLog.push(msg)
+      onLog: (msg) => calls.onLog.push(msg),
+      onProjects: (json) => calls.onProjects.push(JSON.parse(json))
     }
   }
 
@@ -136,6 +147,10 @@ function run({ withBridge, automatic = false, expired = false }) {
   check('自动刷新无需网页按钮或 JS 桥', !automatic.button && !automatic.panelTitle)
   const expired = await run({ withBridge: false, automatic: true, expired: true })
   check('登录态失效不会被当成空课表', expired.automaticResult?.error === true)
+  const multi = await run({ withBridge: true, multi: true })
+  check('手动导入保留培养项目选择', multi.calls.onProjects[0]?.projects.length === 2 && !multi.calls.onSchedule.length)
+  const automaticMulti = await run({ withBridge: false, automatic: true, multi: true })
+  check('自动刷新不猜测多项目组合', automaticMulti.automaticResult?.error === true)
 
   console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`)
   process.exit(failed === 0 ? 0 : 1)
