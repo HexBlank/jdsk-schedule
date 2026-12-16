@@ -68,16 +68,18 @@
                     android:id="@+id/pasteBtn"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_menu_row"
+                    android:background="@drawable/bg_pill_mint"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="11dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="11dp"
-                    android:paddingBottom="6dp"
+                    android:paddingStart="14dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="7dp"
+                    android:stateListAnimator="@animator/press_scale"
                     android:text="@string/join_paste"
-                    android:textColor="@color/accent_strong"
-                    android:textSize="@dimen/text_hint" />
+                    android:textColor="@color/pill_mint_fg"
+                    android:textSize="@dimen/text_hint"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView

@@ -2356,13 +2356,13 @@ class TimetableView @JvmOverloads constructor(
                 timeText = timeText,
                 weekSummary = when {
                     hit.makeup != null -> "补第 ${hit.makeup.sourceWeek} 周周${dayName(hit.makeup.sourceDay)} 的课"
-                    hit.madeUpNote != null -> "第 $blockWeek 周 · 已补"
-                    hit.holiday != null -> "第 $blockWeek 周 · 停课"
-                    hit.leave != null -> "第 $blockWeek 周 · ${hit.leave.type.label}"
+                    hit.madeUpNote != null -> "第 $blockWeek 周  已补"
+                    hit.holiday != null -> "第 $blockWeek 周  停课"
+                    hit.leave != null -> "第 $blockWeek 周  ${hit.leave.type.label}"
                     else -> when (hit.occurrence) {
                         Occurrence.NORMAL -> ScheduleView.formatWeekSummary(hit.course.weeks)
-                        Occurrence.MOVED_IN -> "第 $blockWeek 周 · 调入"
-                        Occurrence.MOVED_OUT -> "第 $blockWeek 周 · 已调出"
+                        Occurrence.MOVED_IN -> "第 $blockWeek 周  调入"
+                        Occurrence.MOVED_OUT -> "第 $blockWeek 周  已调出"
                     }
                 },
                 holiday = hit.holiday,

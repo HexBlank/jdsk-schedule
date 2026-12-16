@@ -5,8 +5,14 @@
     <View style="@style/SheetHandle" />
     <TextView android:id="@+id/actionSheetTitle" style="@style/SheetTitle" />
     <androidx.core.widget.NestedScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:overScrollMode="never">
+        android:layout_weight="1" android:overScrollMode="never">
         <LinearLayout android:id="@+id/actionSheetRows" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="vertical" />
     </androidx.core.widget.NestedScrollView>
+    <TextView
+        android:id="@+id/actionSheetDone"
+        style="@style/GhostButton"
+        android:layout_marginTop="12dp"
+        android:text="@string/common_done"
+        android:visibility="gone" />
 </LinearLayout>

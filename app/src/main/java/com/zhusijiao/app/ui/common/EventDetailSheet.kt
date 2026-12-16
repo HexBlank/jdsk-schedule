@@ -35,11 +35,11 @@ class EventDetailSheet(
         )
         findViewById<TextView>(R.id.eventDetailTitle).text = event.title
         findViewById<TextView>(R.id.eventDetailTime).text =
-            if (event.startTime != null) "${data.dayName} · $timeText" else "$sections · $timeText"
+            if (event.startTime != null) "${data.dayName}  $timeText" else "$sections  $timeText"
         findViewById<TextView>(R.id.eventDetailWeeks).text = listOfNotNull(
             ScheduleView.formatWeekSummary(event.weeks),
             if (event.startTime != null) context.getString(R.string.course_sections_value, SlotSheet.sectionText(event.startSection..event.endSection)) else null
-        ).joinToString(" · ")
+        ).joinToString("  ")
         if (event.position.isNotBlank()) {
             findViewById<View>(R.id.eventDetailPlaceRow).visibility = View.VISIBLE
             findViewById<TextView>(R.id.eventDetailPlace).text = event.position

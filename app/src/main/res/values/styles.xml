@@ -116,11 +116,15 @@
 
     <!-- ===== 分组列表（编辑页、设置页）：见 docs/UI_GUIDELINES.md「界面原则 · 版式」 ===== -->
 
-    <!-- 一组行：白底细边框圆角卡片 -->
-    <style name="FormGroup">
+    <!-- 一组行：白底大圆角卡片（API 31+ 在 values-v31/styles.xml 开启 clipToOutline 贴合圆角按压） -->
+    <style name="FormGroupBase">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:background">@drawable/bg_card</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="FormGroup" parent="FormGroupBase">
         <item name="android:orientation">vertical</item>
     </style>
 
@@ -154,6 +158,31 @@
         <item name="android:layout_height">20dp</item>
         <item name="android:layout_marginEnd">12dp</item>
         <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <!-- FlClash 风格圆角柔和图标底托（34dp 见方，内图标 18dp） -->
+    <style name="FormRowIconBox">
+        <item name="android:layout_width">34dp</item>
+        <item name="android:layout_height">34dp</item>
+        <item name="android:layout_marginEnd">12dp</item>
+        <item name="android:padding">7dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <!-- 柔和微胶囊（用于替代「·」拼接的多维元信息标签） -->
+    <style name="MetaPill">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/bg_pill_neutral</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingStart">7dp</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingEnd">7dp</item>
+        <item name="android:paddingBottom">3dp</item>
+        <item name="android:textColor">@color/pill_neutral_fg</item>
+        <item name="android:textSize">@dimen/text_caption</item>
     </style>
 
     <style name="FormRowLabel">

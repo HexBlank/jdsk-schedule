@@ -35,8 +35,8 @@ object SyncLog {
                 target.parentFile?.mkdirs()
                 target.appendText("${timestamp()} $body\n", Charsets.UTF_8)
                 if (target.length() > MAX_BYTES) {
-                    val text = target.readText(Charsets.UTF_8)
-                    val tail = text.substring(text.length - KEEP_BYTES)
+                    val bytes = target.readBytes()
+                    val tail = bytes.copyOfRange(bytes.size - KEEP_BYTES, bytes.size).toString(Charsets.UTF_8)
                     target.writeText(tail.substringAfter('\n'), Charsets.UTF_8)
                 }
             }
@@ -71,8 +71,19 @@ object SyncLog {
         }
         appendLine()
         appendLine("— 最近日志 —")
-        val log = synchronized(lock) { runCatching { file().takeIf { it.exists() }?.readText(Charsets.UTF_8) }.getOrNull() }
+        val log = readLog()
         append(if (log.isNullOrBlank()) "（无）\n" else log)
+    }
+
+    fun exportEvents(event: String): String = buildString {
+        appendLine("【$event 诊断日志】")
+        appendLine("版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android ${Build.VERSION.RELEASE}")
+        val lines = readLog().orEmpty().lineSequence().filter { it.drop(20).startsWith("$event | ") }.toList()
+        if (lines.isEmpty()) appendLine("（无）") else lines.forEach { appendLine(it) }
+    }
+
+    private fun readLog(): String? = synchronized(lock) {
+        runCatching { file().takeIf { it.exists() }?.readText(Charsets.UTF_8) }.getOrNull()
     }
 
     fun clear() = synchronized(lock) {

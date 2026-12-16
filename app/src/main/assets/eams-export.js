@@ -847,6 +847,39 @@
     });
   }
 
+  function schedulePackage(result) {
+    return {
+      format: 'zhusijiao-schedule', version: 1, school: '',
+      name: '我的课表', semesterStart: '', totalWeeks: result.parsed.totalWeeks,
+      timeSlots: TIME_SLOTS, courses: result.parsed.courses, eamsTerm: result.term
+    };
+  }
+
+  async function prepareDefaultProject() {
+    var entry = await loadCourseEntry(null);
+    var projects = extractCourseProjects(entry.html);
+    var selected = projects.find(function (project) { return project.selected; });
+    if (projects.length && !selected) return false;
+    await resolveProjectInfo(entry, selected || null, null);
+    return true;
+  }
+
+  function requestScheduleData() {
+    var operation = {result: null};
+    window.ZSJScheduleRequest = operation;
+    var trace = createTrace('course');
+    loadCourseEntry(trace).then(async function (entry) {
+      // 本地课表没有记录导入时的项目组合，多项目由手动导入选择。
+      if (extractCourseProjects(entry.html).length) {
+        operation.result = {error: true, code: 'multiple_projects'};
+        return;
+      }
+      operation.result = schedulePackage(await fetchProjectsSequentially(entry, [null], trace));
+    }).catch(function () {
+      operation.result = {error: true};
+    });
+  }
+
   function run(options) {
     var button = window.ZSJExport.__button;
     var requestedIds = options && Array.isArray(options.projectIds) && options.projectIds.length
@@ -905,23 +938,19 @@
       .then(function (result) {
         if (waitingChoice || !result) return;
         var parsed = result.parsed;
-        var pkg = {
-          format: 'zhusijiao-schedule', version: 1, school: '',
-          name: '我的课表', semesterStart: '', totalWeeks: parsed.totalWeeks,
-          timeSlots: TIME_SLOTS, courses: parsed.courses, eamsTerm: result.term
-        };
+        var pkg = schedulePackage(result);
         var json = JSON.stringify(pkg);
         trace.status = 'success';
         traceEvent(trace, 'run:parsed', { courseCount: parsed.courses.length, totalWeeks: parsed.totalWeeks });
         publishTrace(trace);
         if (bridge('onSchedule', json)) {
-          if (button) button.textContent = '已读取 ' + parsed.courses.length + ' 个时段';
+          if (button) button.textContent = '已读取 ' + pkg.courses.length + ' 个时段';
           return;
         }
         // 读到了但交不回 App（桥失效）：把数据直接交到用户手里，别让人卡在「读完没反应」
         if (button) button.textContent = '读到了，请按提示操作';
         showPanel(
-          '课表已读到 ' + parsed.courses.length + ' 个时段，但没能自动交回 App',
+          '课表已读到 ' + pkg.courses.length + ' 个时段，但没能自动交回 App',
           '点下面的「复制课表数据」，回到 App 的导入页点「读取剪贴板」就能接着导入。\n'
             + '复制没反应时，可以长按下面的文本框全选再复制。',
           json
@@ -956,7 +985,7 @@
   }
 
   function installButton() {
-    if (!document.body || window.ZSJExamMode) return;
+    if (!document.body || window.ZSJExamMode || window.ZSJAutoRefresh || window.ZSJHeadless) return;
     var existing = document.getElementById('zsj-export-btn');
     if (existing) { window.ZSJExport.__button = existing; return; }
     var button = document.createElement('button');
@@ -976,6 +1005,8 @@
     __installed: true,
     run: run,
     requestExamData: requestExamData,
+    requestScheduleData: requestScheduleData,
+    prepareDefaultProject: prepareDefaultProject,
     installButton: installButton,
     captureSnapshot: capturePageSnapshot,
     __button: null,

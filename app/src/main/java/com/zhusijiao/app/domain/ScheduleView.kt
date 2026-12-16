@@ -88,7 +88,7 @@ object ScheduleView {
         val values = normalizedWeeks(weeks)
         if (values.isEmpty()) return "周次待定"
         val badge = alternatingWeekBadge(values)
-        if (badge.isNotEmpty()) return "第 ${values.first()}–${values.last()} 周 · $badge"
+        if (badge.isNotEmpty()) return "第 ${values.first()}–${values.last()} 周（$badge）"
         return "第 ${consecutiveRanges(values).joinToString("、")} 周"
     }
 

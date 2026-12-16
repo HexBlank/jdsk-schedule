@@ -62,7 +62,7 @@ class LeaveListSheet(
                 if (count > 0) context.getString(R.string.leave_row_classes, count)
                 else context.getString(R.string.leave_row_no_classes),
                 leave.note.takeIf { it.isNotBlank() }
-            ).joinToString(" · ")
+            ).joinToString("  ")
             row.alpha = if (isEnded) 0.55f else 1f
             row.setOnClickListener { onEdit(leave) }
             list.addView(row)

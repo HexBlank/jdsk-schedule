@@ -5,11 +5,14 @@
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/cardRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="10dp"
     android:background="@drawable/bg_card"
+    android:clipToOutline="true"
+    tools:targetApi="s"
     android:orientation="vertical">
 
     <LinearLayout
@@ -61,12 +64,29 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_tag"
+                    android:background="@drawable/bg_pill_mint"
                     android:paddingStart="8dp"
                     android:paddingTop="2.5dp"
                     android:paddingEnd="8dp"
                     android:paddingBottom="2.5dp"
-                    android:textColor="@color/tag_text"
+                    android:text="@string/library_active_tag"
+                    android:textColor="@color/pill_mint_fg"
+                    android:textSize="@dimen/text_caption"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/coupleVisibleTag"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_icon_rose"
+                    android:paddingStart="7dp"
+                    android:paddingTop="2.5dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="2.5dp"
+                    android:text="@string/library_couple_visible_tag"
+                    android:textColor="@color/pill_rose_fg"
                     android:textSize="@dimen/text_caption"
                     android:textStyle="bold"
                     android:visibility="gone" />
@@ -97,15 +117,33 @@
                     android:textSize="@dimen/text_small" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/cardMeta"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_tertiary"
-                android:textSize="@dimen/text_hint" />
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/cardMetaCourses"
+                    style="@style/MetaPill" />
+
+                <TextView
+                    android:id="@+id/cardMetaWeeks"
+                    style="@style/MetaPill"
+                    android:layout_marginStart="5dp" />
+
+                <TextView
+                    android:id="@+id/cardMetaUpdated"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="@dimen/text_caption" />
+            </LinearLayout>
         </LinearLayout>
 
         <ImageView

@@ -130,10 +130,10 @@ object CoupleDay {
         if (courses.isEmpty()) return Status(free, if (plan.holiday) "${dayWord}停课" else "${dayWord}没课")
         if (isToday) {
             courses.firstOrNull { it.startMinutes <= nowMinutes && nowMinutes < it.endMinutes }?.let {
-                return Status(StatusKind.IN_CLASS, "上课中 · ${ScheduleTime.formatTime(it.endMinutes)} 下课")
+                return Status(StatusKind.IN_CLASS, "上课中  ${ScheduleTime.formatTime(it.endMinutes)} 下课")
             }
             courses.filter { it.startMinutes > nowMinutes }.minByOrNull { it.startMinutes }?.let {
-                return Status(StatusKind.FREE, "空闲 · ${ScheduleTime.formatTime(it.startMinutes)} ${it.title}")
+                return Status(StatusKind.FREE, "空闲  ${ScheduleTime.formatTime(it.startMinutes)} ${it.title}")
             }
             return Status(StatusKind.FREE, "今天的课都上完了")
         }
@@ -142,7 +142,7 @@ object CoupleDay {
         val last = courses.maxOf { it.endMinutes }
         return Status(
             StatusKind.NEUTRAL,
-            "$count 门课 · ${ScheduleTime.formatTime(first)}–${ScheduleTime.formatTime(last)}"
+            "$count 门课  ${ScheduleTime.formatTime(first)}–${ScheduleTime.formatTime(last)}"
         )
     }
 

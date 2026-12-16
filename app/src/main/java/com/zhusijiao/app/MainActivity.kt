@@ -14,15 +14,28 @@ import com.zhusijiao.app.data.AppRelease
 import com.zhusijiao.app.data.AppUpdater
 import com.zhusijiao.app.data.Prefs
 import com.zhusijiao.app.data.UpdateCheck
+import com.zhusijiao.app.domain.DateUtils
+import com.zhusijiao.app.domain.EamsScheduleDiff
+import com.zhusijiao.app.domain.ParsedSchedule
+import com.zhusijiao.app.domain.Schedule
 import com.zhusijiao.app.util.Ui
 import kotlinx.coroutines.launch
 import com.zhusijiao.app.ui.common.BaseActivity
+import com.zhusijiao.app.ui.common.AppToast
 import com.zhusijiao.app.ui.common.BottomNavView
 import com.zhusijiao.app.ui.common.Refreshable
+import com.zhusijiao.app.ui.common.SyncStatusIconView
 import com.zhusijiao.app.ui.couple.CoupleFragment
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
+import com.zhusijiao.app.ui.eams.automation.EamsAutomationActivity
+import com.zhusijiao.app.ui.eams.automation.EamsAutoRefresh
+import com.zhusijiao.app.ui.eams.automation.EamsDiffSheet
+import com.zhusijiao.app.ui.importer.ImportActivity
 import com.zhusijiao.app.ui.library.LibraryFragment
 import com.zhusijiao.app.ui.schedule.ScheduleFragment
 import com.zhusijiao.app.ui.settings.SettingsFragment
+import com.zhusijiao.app.widget.ScheduleWidgets
+import kotlinx.coroutines.Job
 
 /**
  * 主界面：承载底部导航的页签（课表 / 我们 / 课表库 / 设置），「我们」只在绑定情侣课表后出现。
@@ -37,6 +50,10 @@ class MainActivity : BaseActivity() {
     private lateinit var libraryFragment: LibraryFragment
     private lateinit var settingsFragment: SettingsFragment
     private var active: Fragment? = null
+    private var eamsCheck: Job? = null
+    private var eamsCheckManual = false
+    private var eamsCheckGeneration = 0L
+    private var activeDiffSheet: EamsDiffSheet? = null
 
     /** 首次安装时安装时间与最近更新时间相同；不同说明是从旧版本升级上来的。 */
     private fun wasUpdatedFromOlderVersion(): Boolean = try {
@@ -108,6 +125,222 @@ class MainActivity : BaseActivity() {
         super.onResume()
         syncCoupleTab()
         (active as? Refreshable)?.refresh()
+        maybeCheckEams()
+        lifecycleScope.launch {
+            EamsAutomation.reloadPolicy(ifExpired = true)
+            settingsFragment.refreshFreeRoomsEntry()
+        }
+    }
+
+    override fun onPause() {
+        if (eamsCheck?.isActive == true) {
+            eamsCheckGeneration++
+            eamsCheck?.cancel()
+            eamsCheckManual = false
+            scheduleFragment.hideEamsSyncBanner(immediate = true)
+        }
+        super.onPause()
+    }
+
+    /** 首页下拉手势触发的主动同步：若后台静默同步正在运行，先打断它再接管，绝不重复弹窗。 */
+    fun triggerManualEamsSync() {
+        maybeCheckEams(manual = true)
+    }
+
+    private fun maybeCheckEams(manual: Boolean = false) {
+        if (!manual) {
+            if ((active !== scheduleFragment && active !== libraryFragment) ||
+                eamsCheck?.isActive == true ||
+                activeDiffSheet?.isShowing == true ||
+                !EamsAutomation.checkDue()
+            ) return
+        } else {
+            // 已有手动同步在进行时不重复触发；若正在跑后台静默同步则立即打断并等待其释放锁
+            if (eamsCheck?.isActive == true && eamsCheckManual) return
+        }
+        val previousJob = if (manual && eamsCheck?.isActive == true && !eamsCheckManual) {
+            eamsCheck?.also { it.cancel() }
+        } else null
+        val gen = ++eamsCheckGeneration
+        eamsCheckManual = manual
+        eamsCheck = lifecycleScope.launch {
+            if (previousJob != null) {
+                previousJob.join()
+                if (gen != eamsCheckGeneration) return@launch
+            }
+            if (manual) {
+                scheduleFragment.hideAutoSyncPill()
+                scheduleFragment.showEamsSyncBanner(
+                    iconState = SyncStatusIconView.State.LOADING,
+                    message = getString(R.string.eams_stage_connecting),
+                    bgRes = R.drawable.bg_icon_cyan
+                )
+            }
+            val result = EamsAutoRefresh(binding.root).check(manual = manual) { stage ->
+                if (!manual || gen != eamsCheckGeneration) return@check
+                val stageRes = when (stage) {
+                    EamsAutoRefresh.Stage.CONNECTING -> R.string.eams_stage_connecting
+                    EamsAutoRefresh.Stage.LOGGING_IN -> R.string.eams_stage_logging_in
+                    EamsAutoRefresh.Stage.READING -> R.string.eams_stage_reading
+                    EamsAutoRefresh.Stage.COMPARING -> R.string.eams_stage_comparing
+                }
+                scheduleFragment.showEamsSyncBanner(
+                    iconState = SyncStatusIconView.State.LOADING,
+                    message = getString(stageRes),
+                    bgRes = R.drawable.bg_icon_cyan
+                )
+            }
+            if (gen != eamsCheckGeneration) return@launch
+            settingsFragment.renderEamsProfileCard()
+            if (!hasWindowFocus() || (!manual && !EamsAutomation.canRefresh) ||
+                (active !== scheduleFragment && active !== libraryFragment)
+            ) {
+                if (manual) scheduleFragment.hideEamsSyncBanner()
+                return@launch
+            }
+            // 检测到课表更新：手动与后台静默均直接弹出可视化差异对比抽屉（手动同步先自动收起指示条）
+            if (result is EamsAutoRefresh.Result.Preview) {
+                if (manual) scheduleFragment.hideEamsSyncBanner()
+                scheduleFragment.hideAutoSyncPill()
+                presentEamsUpdate(result.schedule, result.target)
+                return@launch
+            }
+            if (!manual) {
+                when (result) {
+                    EamsAutoRefresh.Result.Unchanged -> {
+                        scheduleFragment.showAutoSyncPill(
+                            iconState = SyncStatusIconView.State.SUCCESS,
+                            message = getString(R.string.eams_sync_pill_ok),
+                            autoHideMs = 2_200L
+                        )
+                    }
+                    EamsAutoRefresh.Result.NeedsLogin -> {
+                        scheduleFragment.showAutoSyncPill(
+                            iconState = SyncStatusIconView.State.WARN,
+                            message = getString(R.string.eams_login_required),
+                            actionLabel = getString(R.string.eams_login_action),
+                            autoHideMs = 5_000L
+                        ) {
+                            startActivity(Intent(this@MainActivity, EamsAutomationActivity::class.java))
+                        }
+                    }
+                    else -> Unit
+                }
+                return@launch
+            }
+            // 手动下拉主动同步的其他结果：在展开的状态条内呈现
+            when (result) {
+                EamsAutoRefresh.Result.Unchanged -> {
+                    scheduleFragment.showEamsSyncBanner(
+                        iconState = SyncStatusIconView.State.SUCCESS,
+                        message = getString(R.string.eams_sync_unchanged),
+                        bgRes = R.drawable.bg_icon_mint,
+                        autoHideMs = 2_200L
+                    )
+                }
+                EamsAutoRefresh.Result.NeedsLogin -> {
+                    scheduleFragment.showEamsSyncBanner(
+                        iconState = SyncStatusIconView.State.WARN,
+                        message = getString(R.string.eams_login_required),
+                        bgRes = R.drawable.bg_icon_amber,
+                        actionLabel = getString(R.string.eams_login_action),
+                        autoHideMs = 6_000L
+                    ) {
+                        startActivity(Intent(this@MainActivity, EamsAutomationActivity::class.java))
+                    }
+                }
+                EamsAutoRefresh.Result.ChooseProjects -> {
+                    scheduleFragment.showEamsSyncBanner(
+                        iconState = SyncStatusIconView.State.WARN,
+                        message = getString(R.string.eams_sync_choose_projects),
+                        bgRes = R.drawable.bg_icon_amber,
+                        actionLabel = getString(R.string.eams_inject),
+                        autoHideMs = 6_000L
+                    ) {
+                        ImportActivity.openManualEams(this@MainActivity)
+                    }
+                }
+                EamsAutoRefresh.Result.Unavailable -> {
+                    scheduleFragment.showEamsSyncBanner(
+                        iconState = SyncStatusIconView.State.WARN,
+                        message = getString(R.string.eams_auto_not_available),
+                        bgRes = R.drawable.bg_icon_neutral,
+                        autoHideMs = 2_200L
+                    )
+                }
+                EamsAutoRefresh.Result.Failed -> {
+                    scheduleFragment.showEamsSyncBanner(
+                        iconState = SyncStatusIconView.State.ERROR,
+                        message = getString(R.string.eams_sync_failed),
+                        bgRes = R.drawable.bg_pill_danger,
+                        actionLabel = getString(R.string.eams_sync_retry_action),
+                        autoHideMs = 4_000L
+                    ) {
+                        maybeCheckEams(manual = true)
+                    }
+                }
+                null -> scheduleFragment.hideEamsSyncBanner()
+                is EamsAutoRefresh.Result.Preview -> Unit
+            }
+        }
+    }
+
+    /** 展示教务课表差异对比抽屉（去重保护，绝不重复弹出）。 */
+    private fun presentEamsUpdate(incoming: ParsedSchedule, target: Schedule?) {
+        if (activeDiffSheet?.isShowing == true) return
+        if (target == null) {
+            ImportActivity.openEamsPreview(this, incoming, null)
+            return
+        }
+        val diff = EamsScheduleDiff.compare(target, incoming)
+        if (!diff.hasChanges) return
+        val sheet = EamsDiffSheet(
+            context = this,
+            target = target,
+            diff = diff,
+            onOverwrite = { dialog -> applyEamsOverwrite(dialog, target, incoming) },
+            onSaveAsNew = { ImportActivity.openEamsPreview(this, incoming, target) }
+        )
+        sheet.setOnDismissListener {
+            if (activeDiffSheet === sheet) activeDiffSheet = null
+        }
+        activeDiffSheet = sheet
+        sheet.show()
+    }
+
+    /** 原地直接覆盖当前课表：保留原名称、开学日、总周数、个人配色与自定义作息。 */
+    private fun applyEamsOverwrite(sheet: EamsDiffSheet, target: Schedule, incoming: ParsedSchedule) {
+        sheet.setBusy(true)
+        lifecycleScope.launch {
+            try {
+                val start = target.semesterStart.takeIf { DateUtils.hasSemesterStart(it) }
+                    ?: incoming.semesterStart.takeIf { DateUtils.hasSemesterStart(it) }
+                    ?: target.semesterStart
+                val weeks = when {
+                    incoming.totalWeeks in 1..30 -> maxOf(incoming.totalWeeks, target.totalWeeks.coerceIn(1, 30))
+                    target.totalWeeks in 1..30 -> target.totalWeeks
+                    else -> 20
+                }
+                val slots = incoming.timeSlots.ifEmpty { target.timeSlots }
+                val payload = incoming.copy(
+                    name = target.name,
+                    semesterStart = start,
+                    totalWeeks = weeks,
+                    timeSlots = slots
+                )
+                val saved = ApiClient.saveSchedule(payload, target.id, target.revision)
+                Prefs.activeScheduleId = saved.id
+                ScheduleFragment.requestIntro(saved.id)
+                sheet.dismiss()
+                scheduleFragment.refresh()
+                libraryFragment.refresh()
+                ScheduleWidgets.requestUpdate()
+                Ui.toastSuccess(this@MainActivity, getString(R.string.eams_diff_overwrite_done))
+            } catch (e: Exception) {
+                sheet.setBusy(false)
+                Ui.toastError(this@MainActivity, e.message ?: getString(R.string.import_save_failed))
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -212,6 +445,13 @@ class MainActivity : BaseActivity() {
         tx.commit()
         active = target
         (target as? Refreshable)?.refresh()
+        if (target === scheduleFragment || target === libraryFragment) maybeCheckEams()
+        else {
+            eamsCheckGeneration++
+            eamsCheck?.cancel()
+            eamsCheckManual = false
+            scheduleFragment.hideEamsSyncBanner()
+        }
     }
 
     /** View 动画不受系统「动画时长缩放」影响，所以用户关掉动画时这里自己判断、直接换页。 */

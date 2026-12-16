@@ -53,7 +53,7 @@ class CourseDetailSheet(
             setTextColor(softText)
         }
 
-        findViewById<TextView>(R.id.sheetSubtitle).text = "${data.dayName} · " +
+        findViewById<TextView>(R.id.sheetSubtitle).text = "${data.dayName}  " +
             context.getString(R.string.detail_sections, data.course.startSection, data.course.endSection, data.timeText)
         findViewById<TextView>(R.id.sheetWeeks).text = data.weekSummary
         if (data.course.teacher.isNotBlank()) {

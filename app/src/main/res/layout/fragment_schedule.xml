@@ -1,19 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/scheduleOverlayHost"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background"
-    android:orientation="vertical">
+    android:background="@color/background">
 
-    <!--
-      首页顶栏：有课表时左侧是清晰的「第 N 周 ▾」+ 日期与课表名，翻到别的周时旁侧出现「回本周」；
-      右侧是「周 / 日」胶囊切换与「⋯」更多操作。不在顶栏或底栏放常驻新建课表入口（低频，只在空状态/课表库出现）。
-    -->
-    <FrameLayout
+    <LinearLayout
+        android:id="@+id/scheduleRoot"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:clipChildren="false">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
+        <!--
+          首页顶栏：有课表时由 weekBar 接管（自带状态栏顶部留白，绝不裁切课表名称）；
+          无课表/加载态时显示标准 AppHeader。
+        -->
         <com.zhusijiao.app.ui.common.AppHeader
             android:id="@+id/header"
             android:layout_width="match_parent"
@@ -22,14 +25,16 @@
         <LinearLayout
             android:id="@+id/weekBar"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_gravity="bottom"
+            android:layout_height="wrap_content"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:gravity="center_vertical"
+            android:minHeight="62dp"
             android:orientation="horizontal"
             android:paddingStart="16dp"
+            android:paddingTop="6dp"
             android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
             android:visibility="gone">
 
             <!-- 左侧：第 N 周 ▾ + 日期与课表名 -->
@@ -87,16 +92,55 @@
                         android:visibility="gone" />
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/weekCaption"
+                <LinearLayout
+                    android:id="@+id/weekCaptionRow"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:textColor="@color/text_tertiary"
-                    android:textSize="@dimen/text_caption" />
+                    android:layout_marginTop="5dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/weekCurrentPill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_pill_mint"
+                        android:paddingStart="7dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="7dp"
+                        android:paddingBottom="2dp"
+                        android:text="@string/index_current_week"
+                        android:textColor="@color/pill_mint_fg"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/weekDateRange"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/text_hint"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/weekScheduleChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/bg_pill_neutral"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:paddingStart="7dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="7dp"
+                        android:paddingBottom="2dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- 右侧：周 / 日 胶囊切换 -->
@@ -136,7 +180,7 @@
                     android:textSize="@dimen/text_hint" />
             </LinearLayout>
 
-            <!-- 更多操作按钮（与 AppHeader 右侧留出等宽空间，避免重叠加触摸） -->
+            <!-- 更多操作按钮 -->
             <ImageView
                 android:id="@+id/weekMoreBtn"
                 android:layout_width="40dp"
@@ -148,9 +192,63 @@
                 android:scaleType="center"
                 android:src="@drawable/ic_more" />
         </LinearLayout>
-    </FrameLayout>
 
-    <!-- 下一节课焦点卡片：仅在周视图、本周今天还有课时出现；双行结构不截断教室，无多余竖条 -->
+    <!-- 仅在用户手动下拉触发主动同步时展开的状态条 -->
+    <LinearLayout
+        android:id="@+id/eamsSyncBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
+        android:accessibilityLiveRegion="polite"
+        android:background="@drawable/bg_icon_cyan"
+        android:gravity="center_vertical"
+        android:minHeight="42dp"
+        android:orientation="horizontal"
+        android:paddingStart="13dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <com.zhusijiao.app.ui.common.SyncStatusIconView
+            android:id="@+id/eamsSyncIcon"
+            android:layout_width="20dp"
+            android:layout_height="20dp" />
+
+        <TextView
+            android:id="@+id/eamsSyncText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/text_small"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/eamsSyncAction"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
+            android:stateListAnimator="@animator/press_scale"
+            android:textColor="@color/accent_strong"
+            android:textSize="@dimen/text_hint"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- 下一节课焦点卡片：双行结构 + 上课中实时进度细轨（借鉴 Breezy Weather / MacroFactor 微可视化） -->
     <LinearLayout
         android:id="@+id/nextClassBar"
         android:layout_width="match_parent"
@@ -161,59 +259,127 @@
         android:layout_marginBottom="10dp"
         android:background="@drawable/bg_next_class"
         android:clickable="true"
+        android:clipToOutline="true"
+        tools:targetApi="s"
         android:focusable="true"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingTop="12dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="12dp"
+        android:orientation="vertical"
+        android:stateListAnimator="@animator/press_scale"
         android:visibility="gone">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/nextClassTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/nextClassMetaRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/nextClassPlaceIcon"
+                        android:layout_width="13dp"
+                        android:layout_height="13dp"
+                        android:layout_marginEnd="4dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_location"
+                        app:tint="@color/text_tertiary" />
+
+                    <TextView
+                        android:id="@+id/nextClassPlace"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:maxWidth="156dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/text_hint" />
+
+                    <ImageView
+                        android:id="@+id/nextClassClockIcon"
+                        android:layout_width="13dp"
+                        android:layout_height="13dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginEnd="4dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_clock"
+                        app:tint="@color/text_tertiary" />
+
+                    <TextView
+                        android:id="@+id/nextClassClock"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/text_hint" />
+                </LinearLayout>
+            </LinearLayout>
 
             <TextView
-                android:id="@+id/nextClassTitle"
-                android:layout_width="match_parent"
+                android:id="@+id/nextClassTime"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_tag"
+                android:paddingStart="10dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="5dp"
+                android:textColor="@color/accent_strong"
+                android:textSize="@dimen/text_caption"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/nextClassSub"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/text_hint" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/nextClassTime"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:background="@drawable/bg_tag"
-            android:paddingStart="10dp"
-            android:paddingTop="5dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="5dp"
-            android:textColor="@color/accent_strong"
-            android:textSize="@dimen/text_caption"
-            android:textStyle="bold" />
+        <!-- 上课中实时进度细轨：仅 ongoing 时可见，不加任何多余文字 -->
+        <LinearLayout
+            android:id="@+id/nextClassProgressTrack"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:background="@color/couple_status_busy_bg"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <View
+                android:id="@+id/nextClassProgressFill"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.5"
+                android:background="@color/couple_now_line" />
+
+            <View
+                android:id="@+id/nextClassProgressRest"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.5" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- 内容区：周视图 / 日视图 / 加载 / 空 / 错误态 -->
-    <FrameLayout
+    <!-- 内容区：支持顶部下拉触发主动教务同步 -->
+    <com.zhusijiao.app.ui.common.PullSyncLayout
         android:id="@+id/contentArea"
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -311,15 +477,27 @@
             </androidx.core.widget.NestedScrollView>
         </LinearLayout>
 
-        <TextView
+        <LinearLayout
             android:id="@+id/loading"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="@string/index_loading"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/text_small"
-            android:visibility="gone" />
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.zhusijiao.app.ui.common.LoadingRingView
+                android:layout_width="28dp"
+                android:layout_height="28dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/index_loading"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_small" />
+        </LinearLayout>
 
         <!-- 还没有课表：只在无课表时呈现导入/加入入口 -->
         <LinearLayout
@@ -393,5 +571,54 @@
                 style="@style/PrimaryButton"
                 android:text="@string/common_retry" />
         </LinearLayout>
-    </FrameLayout>
-</LinearLayout>
+    </com.zhusijiao.app.ui.common.PullSyncLayout>
+    </LinearLayout>
+
+    <!-- 自动同步成功/提醒浮层微胶囊：绝对覆盖在顶部，0dp 改变课表高度与用户视角 -->
+    <LinearLayout
+        android:id="@+id/autoSyncFloatingPill"
+        android:layout_width="wrap_content"
+        android:layout_height="30dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_card"
+        android:clickable="true"
+        android:elevation="5dp"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="12dp"
+        android:visibility="gone">
+
+        <com.zhusijiao.app.ui.common.SyncStatusIconView
+            android:id="@+id/autoSyncPillIcon"
+            android:layout_width="17dp"
+            android:layout_height="17dp" />
+
+        <TextView
+            android:id="@+id/autoSyncPillText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/text_hint"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/autoSyncPillAction"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_pill_mint"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="2dp"
+            android:textColor="@color/pill_mint_fg"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+</FrameLayout>

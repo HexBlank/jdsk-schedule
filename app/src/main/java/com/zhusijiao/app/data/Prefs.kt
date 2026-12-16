@@ -19,6 +19,7 @@ object Prefs {
 
     private const val FILE = "zhusijiao_prefs"
     private const val KEY_TOKEN = "zhusijiaoToken"
+    private const val KEY_EAMS_COURSE_PAGE = "eamsCoursePage"
     private const val KEY_ACTIVE = "activeScheduleId"
     private const val KEY_DEVICE = "deviceId"
     private const val KEY_LOCAL_SCHEDULES = "localSchedulesV1"
@@ -56,7 +57,10 @@ object Prefs {
     private const val KEY_COUPLE_NOW_LINE = "coupleShowNowLine"
     private const val KEY_COUPLE_HIGHLIGHT_FREE = "coupleHighlightFree"
     private const val KEY_COUPLE_FREE_LABEL = "coupleFreeLabel"
+    private const val KEY_WIDGET_SURFACE_STYLE = "widgetSurfaceStyle"
     private val HEX_COLOR = Regex("^#[0-9A-F]{6}$")
+
+    enum class WidgetSurfaceStyle { SOLID, FROSTED, TRANSPARENT }
 
     private val sp: SharedPreferences by lazy {
         MainApplication.appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -65,6 +69,11 @@ object Prefs {
     var token: String?
         get() = sp.getString(KEY_TOKEN, null)
         set(value) = sp.edit().putString(KEY_TOKEN, value).apply()
+
+    /** 上次成功读取课表的学校网页入口，保存时已移除查询参数和片段。 */
+    var eamsCoursePage: String?
+        get() = sp.getString(KEY_EAMS_COURSE_PAGE, null)
+        set(value) = sp.edit().putString(KEY_EAMS_COURSE_PAGE, value).apply()
 
     /** 当前课表。上课提醒只提醒当前课表，所以切换时要重排提醒。 */
     var activeScheduleId: String
@@ -162,6 +171,16 @@ object Prefs {
     var scheduleDayView: Boolean
         get() = sp.getBoolean(KEY_SCHEDULE_VIEW_MODE, false)
         set(value) = sp.edit().putBoolean(KEY_SCHEDULE_VIEW_MODE, value).apply()
+
+    /** 桌面小部件底板样式：纯白圆底（默认）/ 半透明磨砂 / 透明底。 */
+    var widgetSurfaceStyle: WidgetSurfaceStyle
+        get() = runCatching {
+            WidgetSurfaceStyle.valueOf(
+                sp.getString(KEY_WIDGET_SURFACE_STYLE, WidgetSurfaceStyle.SOLID.name)
+                    ?: WidgetSurfaceStyle.SOLID.name
+            )
+        }.getOrDefault(WidgetSurfaceStyle.SOLID)
+        set(value) = sp.edit().putString(KEY_WIDGET_SURFACE_STYLE, value.name).apply()
 
     /**
      * 「停课和日程换了新样式」一次性提示的状态：从旧版本升级上来的用户才提示，全新安装不提示。

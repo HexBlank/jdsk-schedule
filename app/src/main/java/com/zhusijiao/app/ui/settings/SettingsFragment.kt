@@ -10,7 +10,11 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.webkit.WebViewDatabase
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.zhusijiao.app.AppConfig
@@ -32,21 +36,24 @@ import com.zhusijiao.app.ui.common.BottomNavView
 import com.zhusijiao.app.ui.common.ChannelSheet
 import com.zhusijiao.app.ui.common.ExportFlow
 import com.zhusijiao.app.ui.common.LeaveFlow
+import com.zhusijiao.app.ui.common.Motion
 import com.zhusijiao.app.ui.common.Refreshable
 import com.zhusijiao.app.ui.common.ServerSheet
 import com.zhusijiao.app.ui.common.SupportSheet
+import com.zhusijiao.app.ui.common.WidgetStyleSheet
 import com.zhusijiao.app.ui.couple.CoupleBindActivity
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
+import com.zhusijiao.app.ui.eams.automation.EamsAutomationActivity
+import com.zhusijiao.app.ui.eams.automation.EamsCredentials
+import com.zhusijiao.app.ui.eams.rooms.FreeRoomsActivity
 import com.zhusijiao.app.ui.reminder.ClassReminderActivity
 import com.zhusijiao.app.util.SyncLogClipboard
 import com.zhusijiao.app.util.Ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.webkit.CookieManager
-import android.webkit.WebStorage
-import android.webkit.WebViewDatabase
 
-/** 设置页。 */
+/** 设置页：顶部教务身份与同步卡 + FlClash 风格柔和分组列表。 */
 class SettingsFragment : Fragment(), Refreshable {
 
     private var _binding: FragmentSettingsBinding? = null
@@ -61,14 +68,18 @@ class SettingsFragment : Fragment(), Refreshable {
         super.onViewCreated(view, savedInstanceState)
         binding.header.setTitle(getString(R.string.settings_title))
         BottomNavView.padScrollContent(binding.scroll)
+        bindEamsProfileCard()
         bindStatus()
         bindAppearanceRow()
+        bindWidgetStyleRow()
         bindReminderRow()
         bindLeaveRow()
         bindExportRow()
         bindUpdateSection()
         bindAdvancedRow()
         bindAvailability()
+        binding.menuFreeRooms.setOnClickListener { startActivity(Intent(requireContext(), FreeRoomsActivity::class.java)) }
+        refreshFreeRoomsEntry()
         binding.settingsFooter.text = getString(R.string.settings_footer, BuildConfig.VERSION_NAME)
         binding.menuPrivacy.setOnClickListener {
             Ui.alert(requireContext(), getString(R.string.settings_privacy_title), getString(R.string.settings_privacy_content), getString(R.string.common_i_see))
@@ -93,6 +104,8 @@ class SettingsFragment : Fragment(), Refreshable {
             ) {
                 viewLifecycleOwner.lifecycleScope.launch {
                     try {
+                        EamsAutomation.clearLocalSettings()
+                        withContext(Dispatchers.IO) { EamsCredentials.delete() }
                         ApiClient.deleteAccount()
                         CookieManager.getInstance().removeAllCookies(null)
                         CookieManager.getInstance().flush()
@@ -101,6 +114,7 @@ class SettingsFragment : Fragment(), Refreshable {
                             clearFormData()
                             clearHttpAuthUsernamePassword()
                         }
+                        renderEamsProfileCard()
                         Ui.toastSuccess(requireContext(), getString(R.string.settings_delete_done))
                         (activity as? MainActivity)?.openLibraryTab()
                     } catch (e: Exception) {
@@ -120,19 +134,142 @@ class SettingsFragment : Fragment(), Refreshable {
 
     override fun refresh() {
         if (_binding != null) {
+            renderEamsProfileCard()
             bindStatus()
+            bindWidgetStyleRow()
             bindReminderRow()
             bindLeaveRow()
             bindCoupleRow()
             bindAdvancedRow()
             bindAvailability()
+            refreshFreeRoomsEntry()
         }
     }
 
-    /**
-     * 用不了的行直接置灰不可点，而不是点了再弹「为什么不行」：
-     * 没有课表时的请假、导出；本机模式（没有数据服务）下的情侣课表、检查更新。
-     */
+    /** 最顶栏教务账号卡片：像用户信息头卡一样呈现登录状态、姓名、学号与隐私隐藏开关。 */
+    private fun bindEamsProfileCard() {
+        binding.eamsProfileCard.setOnClickListener {
+            startActivity(Intent(requireContext(), EamsAutomationActivity::class.java))
+        }
+        binding.eamsPrivacyBtn.setOnClickListener {
+            EamsAutomation.hideStudentInfo = !EamsAutomation.hideStudentInfo
+            animateProfilePrivacy()
+        }
+        renderEamsProfileCard()
+    }
+
+    private fun animateProfilePrivacy() {
+        val b = _binding ?: return
+        b.eamsPrivacyBtn.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        if (!Motion.enabled()) {
+            renderEamsProfileCard()
+            return
+        }
+        val hiding = EamsAutomation.hideStudentInfo
+        val shift = (if (hiding) -6f else 6f) * resources.displayMetrics.density
+        b.eamsPrivacyBtn.animate().cancel()
+        b.eamsPrivacyBtn.scaleX = 0.82f
+        b.eamsPrivacyBtn.scaleY = 0.82f
+        b.eamsPrivacyBtn.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(Motion.EASE_OUT).start()
+
+        b.eamsProfileTitle.animate().cancel()
+        b.eamsProfileTitle.animate()
+            .alpha(0f)
+            .translationY(shift)
+            .setDuration(110L)
+            .setInterpolator(Motion.EASE_OUT)
+            .withEndAction {
+                val cur = _binding ?: return@withEndAction
+                renderEamsProfileCard()
+                cur.eamsProfileTitle.translationY = -shift
+                cur.eamsProfileTitle.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(190L)
+                    .setInterpolator(Motion.EASE_OUT)
+                    .start()
+                if (!hiding && cur.eamsProfileNumber.isVisible) {
+                    cur.eamsProfileNumber.alpha = 0f
+                    cur.eamsProfileNumber.translationX = -8f * resources.displayMetrics.density
+                    cur.eamsProfileNumber.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(210L)
+                        .setInterpolator(Motion.EASE_OUT)
+                        .start()
+                }
+            }
+            .start()
+        if (hiding && b.eamsProfileNumber.isVisible) {
+            b.eamsProfileNumber.animate().cancel()
+            b.eamsProfileNumber.animate()
+                .alpha(0f)
+                .translationX(-8f * resources.displayMetrics.density)
+                .setDuration(110L)
+                .setInterpolator(Motion.EASE_OUT)
+                .start()
+        }
+    }
+
+    internal fun renderEamsProfileCard() {
+        val b = _binding ?: return
+        val ctx = context ?: return
+        val hidden = EamsAutomation.hideStudentInfo
+        val hasProfile = EamsAutomation.hasStudentProfile
+        val loggedIn = EamsAutomation.loginState == EamsAutomation.LoginState.LOGGED_IN
+        val needsLogin = EamsAutomation.loginState == EamsAutomation.LoginState.NEEDS_LOGIN
+        val hasCreds = EamsCredentials.exists()
+
+        // 开启隐藏时直接不显示姓名与学号（不打 * 码），仅保留干净的账号标题与登录状态胶囊
+        b.eamsProfileTitle.text = when {
+            hidden -> getString(R.string.eams_card_title_guest)
+            hasProfile -> EamsAutomation.studentName.ifBlank { getString(R.string.eams_status_logged_in) }
+            loggedIn -> getString(R.string.eams_status_logged_in)
+            else -> getString(R.string.eams_card_title_guest)
+        }
+
+        val (badgeText, badgeBg, badgeFg) = when {
+            needsLogin -> Triple(getString(R.string.eams_login_required), R.drawable.bg_pill_amber, R.color.pill_amber_fg)
+            loggedIn && EamsAutomation.canLogIn -> Triple(getString(R.string.eams_status_auto_on), R.drawable.bg_pill_mint, R.color.pill_mint_fg)
+            loggedIn -> Triple(getString(R.string.eams_status_logged_in), R.drawable.bg_pill_mint, R.color.pill_mint_fg)
+            hasCreds && EamsAutomation.autoLogin -> Triple(getString(R.string.eams_status_auto_on), R.drawable.bg_pill_mint, R.color.pill_mint_fg)
+            hasCreds -> Triple(getString(R.string.eams_status_saved_only), R.drawable.bg_icon_blue, R.color.pill_blue_fg)
+            else -> Triple(getString(R.string.eams_status_not_logged_in), R.drawable.bg_pill_neutral, R.color.pill_neutral_fg)
+        }
+        b.eamsProfileBadge.text = badgeText
+        b.eamsProfileBadge.setBackgroundResource(badgeBg)
+        b.eamsProfileBadge.setTextColor(ContextCompat.getColor(ctx, badgeFg))
+
+        b.eamsStatusDot.setBackgroundResource(
+            when {
+                needsLogin -> R.drawable.sync_dot_error
+                loggedIn -> R.drawable.sync_dot_green
+                else -> R.drawable.sync_dot_gray
+            }
+        )
+
+        val rawNumber = EamsAutomation.studentNumber
+        val showNumber = !hidden && rawNumber.isNotBlank()
+        b.eamsProfileNumber.isVisible = showNumber
+        if (showNumber) {
+            b.eamsProfileNumber.text = rawNumber
+            b.eamsProfileNumber.alpha = 1f
+            b.eamsProfileNumber.translationX = 0f
+        }
+
+        b.eamsPrivacyBtn.isVisible = hasProfile
+        b.eamsPrivacyBtn.setImageResource(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye_open)
+        b.eamsPrivacyBtn.contentDescription = getString(
+            if (hidden) R.string.eams_show_info_desc else R.string.eams_hide_info_desc
+        )
+    }
+
+    internal fun refreshFreeRoomsEntry() {
+        val available = EamsAutomation.freeRoomsAvailable
+        _binding?.menuFreeRooms?.isVisible = available
+        _binding?.freeRoomsDivider?.isVisible = available
+    }
+
     private fun bindAvailability() {
         val online = !ApiClient.isLocalMode
         setRowEnabled(binding.menuCouple, online)
@@ -146,10 +283,24 @@ class SettingsFragment : Fragment(), Refreshable {
         }
     }
 
-    /** 「课表外观」行：切到课表页并打开外观面板，边调边看真实课表。 */
     private fun bindAppearanceRow() {
         binding.menuAppearance.setOnClickListener {
             (activity as? MainActivity)?.openScheduleAppearance()
+        }
+    }
+
+    private fun bindWidgetStyleRow() {
+        binding.widgetStyleSub.text = getString(
+            when (Prefs.widgetSurfaceStyle) {
+                Prefs.WidgetSurfaceStyle.SOLID -> R.string.widget_style_solid
+                Prefs.WidgetSurfaceStyle.FROSTED -> R.string.widget_style_frosted
+                Prefs.WidgetSurfaceStyle.TRANSPARENT -> R.string.widget_style_transparent
+            }
+        )
+        binding.menuWidgetStyle.setOnClickListener {
+            WidgetStyleSheet(requireContext()) {
+                if (_binding != null) bindWidgetStyleRow()
+            }.show()
         }
     }
 
@@ -158,7 +309,6 @@ class SettingsFragment : Fragment(), Refreshable {
         row.alpha = if (enabled) 1f else 0.4f
     }
 
-    /** 「上课提醒」行：值是提前量，关着就是「已关闭」，开着却没有通知权限时直接点明；点击进入提醒设置页。 */
     private fun bindReminderRow() {
         val settings = Prefs.classReminderSettings
         binding.reminderSub.text = when {
@@ -174,10 +324,6 @@ class SettingsFragment : Fragment(), Refreshable {
 
     private val leaveFlow = LeaveFlow(this) { bindLeaveRow() }
 
-    /**
-     * 「请假」行：有没结束的请假时值是条数，没有就空着；点击打开请假记录（按当前课表算涉及哪些课）。
-     * 请假不是常用功能，所以记录放在设置里；给单节课请假在课程详情里更顺手。
-     */
     private fun bindLeaveRow() {
         viewLifecycleOwner.lifecycleScope.launch {
             val leaves = withContext(Dispatchers.IO) { LeaveStore.list() }
@@ -197,7 +343,6 @@ class SettingsFragment : Fragment(), Refreshable {
         }
     }
 
-    /** 「情侣课表」行：已绑定时显示和谁绑定、点击切到「我们」页；未绑定时进入绑定页。 */
     private fun bindCoupleRow() {
         val state = ApiClient.coupleState()
         binding.coupleSub.text = if (state.bound) getString(R.string.settings_couple_sub_bound, state.partnerName) else ""
@@ -211,7 +356,6 @@ class SettingsFragment : Fragment(), Refreshable {
 
     private val exportFlow = ExportFlow(this)
 
-    /** 「导出课表」行：导出当前课表（与课表页同一口径）；别的课表在课表库卡片上导出。 */
     private fun bindExportRow() {
         binding.menuExport.setOnClickListener {
             viewLifecycleOwner.lifecycleScope.launch {
@@ -222,7 +366,7 @@ class SettingsFragment : Fragment(), Refreshable {
         }
     }
 
-    /** 「高级与诊断」行：收纳更新通道、服务器地址、复制同步日志三项技术排查项，主屏保持清爽。 */
+    /** 「高级与诊断」行：ActionSheet 右侧独立值列，不使用「·」拼接。 */
     private fun bindAdvancedRow() {
         val override = Prefs.serverBaseUrlOverride
         binding.serverSub.text = if (override.isBlank()) {
@@ -236,10 +380,18 @@ class SettingsFragment : Fragment(), Refreshable {
                 .firstOrNull { it.id == Prefs.updateChannelId }?.label
                 ?: getString(R.string.channel_stable)
             val actions = listOf(
-                ActionSheet.Item("${getString(R.string.settings_channel_row)} · $channelLabel", R.drawable.ic_menu_channel) {
+                ActionSheet.Item(
+                    label = getString(R.string.settings_channel_row),
+                    icon = R.drawable.ic_menu_channel,
+                    value = channelLabel
+                ) {
                     ChannelSheet(requireContext()) { bindAdvancedRow() }.show()
                 },
-                ActionSheet.Item("${getString(R.string.settings_server_row)} · ${binding.serverSub.text}", R.drawable.ic_tune) {
+                ActionSheet.Item(
+                    label = getString(R.string.settings_server_row),
+                    icon = R.drawable.ic_tune,
+                    value = binding.serverSub.text.toString()
+                ) {
                     ServerSheet(requireContext()) {
                         bindStatus()
                         bindAdvancedRow()
@@ -261,7 +413,6 @@ class SettingsFragment : Fragment(), Refreshable {
         binding.updateCheckRow.setOnClickListener { checkUpdateManually() }
     }
 
-    /** 手动检查更新：有更新弹更新框，否则轻提示。 */
     private fun checkUpdateManually() {
         Ui.toastLoading(requireContext(), getString(R.string.update_checking))
         viewLifecycleOwner.lifecycleScope.launch {
@@ -278,7 +429,6 @@ class SettingsFragment : Fragment(), Refreshable {
         }
     }
 
-    /** 复制 QQ 交流群号到剪贴板并轻提示。 */
     private fun copyQqGroupNumber() {
         val groupNumber = getString(R.string.settings_qq_group_number)
         val clipboard = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -286,7 +436,6 @@ class SettingsFragment : Fragment(), Refreshable {
         Ui.toastSuccess(requireContext(), getString(R.string.settings_qq_group_copied, groupNumber))
     }
 
-    /** 用系统浏览器打开开源项目仓库主页。 */
     private fun openProjectRepo() {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.settings_open_source_url)))
         try {
@@ -296,7 +445,6 @@ class SettingsFragment : Fragment(), Refreshable {
         }
     }
 
-    /** 服务器连接状态只用「服务器」行前的圆点表达：绿 = 已连接，灰 = 检测中 / 本机模式，红 = 连不上。 */
     private fun bindStatus() {
         val dot = binding.serverStatusDot
         dot.setBackgroundResource(R.drawable.sync_dot_gray)

@@ -255,8 +255,9 @@ object AppToast {
         private var boundAction: Action? = null
 
         init {
-            val shadow = dp(SHADOW_PAD_DP)
-            root.setPadding(shadow, shadow, shadow, shadow)
+            val padH = dp(ANIM_PAD_H_DP)
+            val padV = dp(ANIM_PAD_V_DP)
+            root.setPadding(padH, padV, padH, padV)
             root.clipToPadding = false
             root.clipChildren = false
 
@@ -264,11 +265,17 @@ object AppToast {
             capsuleBg.cornerRadius = dp(22f).toFloat()
             capsuleBg.setStroke(max(1, (0.5f * density).toInt()), 0x1AFFFFFF)
             capsule.background = capsuleBg
+            capsule.clipToOutline = true
+            capsule.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    val radius = if (text.lineCount > 1) dp(18f).toFloat() else view.height / 2f
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
             capsule.orientation = LinearLayout.HORIZONTAL
             capsule.gravity = Gravity.CENTER_VERTICAL
             capsule.minimumHeight = dp(44f)
             capsule.setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
-            // 不使用硬件 elevation：WindowManager 小窗口会按矩形硬切扩散投影，产生割裂的长方形阴影轮廓
             capsule.elevation = 0f
             ViewCompat.setAccessibilityLiveRegion(capsule, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
 
@@ -333,7 +340,7 @@ object AppToast {
         /** 胶囊外沿到屏幕边缘的距离：底部在底栏/导航条/键盘之上 12dp，顶部在状态栏之下 12dp。 */
         private fun edgeOffset(a: Activity): Int {
             val insets = ViewCompat.getRootWindowInsets(a.window.decorView)
-            val gap = dp(EDGE_GAP_DP) - dp(SHADOW_PAD_DP)
+            val gap = dp(EDGE_GAP_DP) - dp(ANIM_PAD_V_DP)
             if (top) return (insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0) + gap
             val nav = a.findViewById<View?>(R.id.bottomNav)
             val bars = if (nav != null && nav.isShown && nav.height > 0) nav.height
@@ -354,9 +361,10 @@ object AppToast {
                 text.text = spec.message
                 text.maxWidth = maxTextWidth(spec)
                 capsule.contentDescription = spec.message
-                // 两行时圆角收一点，胶囊不会变成「药丸」
+                // 两行时圆角收一点，并刷新 Outline，避免动效期间圆角被窗口边界裁掉
                 text.post {
-                    capsuleBg.cornerRadius = dp(if (text.lineCount > 1) 16f else 22f).toFloat()
+                    capsuleBg.cornerRadius = dp(if (text.lineCount > 1) 18f else 22f).toFloat()
+                    capsule.invalidateOutline()
                 }
             }
             if (!animate) {
@@ -575,5 +583,6 @@ object AppToast {
     private const val REPLACE_IN_MS = 120L
     private const val PULSE_MS = 180L
     private const val EDGE_GAP_DP = 14f
-    private const val SHADOW_PAD_DP = 0f
+    private const val ANIM_PAD_H_DP = 16f
+    private const val ANIM_PAD_V_DP = 20f
 }

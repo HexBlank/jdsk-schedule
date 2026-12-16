@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+ 原生开启 clipToOutline，保证分组卡片首尾行按压严丝合缝贴合圆角 -->
+    <style name="FormGroup" parent="FormGroupBase">
+        <item name="android:clipToOutline">true</item>
+    </style>
+</resources>

@@ -1,5 +1,8 @@
 package com.zhusijiao.app.ui.schedule
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
@@ -15,8 +18,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.zhusijiao.app.MainActivity
 import com.zhusijiao.app.R
 import com.zhusijiao.app.data.ApiClient
 import com.zhusijiao.app.data.ExtraCourseStore
@@ -59,12 +65,16 @@ import com.zhusijiao.app.ui.common.ExamDetailSheet
 import com.zhusijiao.app.ui.common.ExportFlow
 import com.zhusijiao.app.ui.common.HolidaySheet
 import com.zhusijiao.app.ui.common.LeaveFlow
+import com.zhusijiao.app.ui.common.Motion
 import com.zhusijiao.app.ui.common.Refreshable
-import com.zhusijiao.app.ui.common.TimetableView
 import com.zhusijiao.app.ui.common.RescheduleSheet
+import com.zhusijiao.app.ui.common.SyncStatusIconView
+import com.zhusijiao.app.ui.common.TimetableView
 import com.zhusijiao.app.ui.common.WeekPickerSheet
 import com.zhusijiao.app.ui.course.CourseEditorActivity
 import com.zhusijiao.app.ui.eams.EamsWebActivity
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
+import com.zhusijiao.app.ui.eams.rooms.FreeRoomsActivity
 import com.zhusijiao.app.ui.event.EventEditorActivity
 import com.zhusijiao.app.ui.importer.ImportActivity
 import com.zhusijiao.app.ui.join.JoinActivity
@@ -185,6 +195,25 @@ class ScheduleFragment : Fragment(), Refreshable {
         binding.scroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
             binding.timetable.setScrollOffset(scrollY)
         }
+        val baseWeekPadTop = binding.weekBar.paddingTop
+        val basePillTop = Rpx.dp(4f)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.scheduleOverlayHost) { _, insets ->
+            val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            binding.weekBar.setPadding(
+                binding.weekBar.paddingLeft,
+                top + baseWeekPadTop,
+                binding.weekBar.paddingRight,
+                binding.weekBar.paddingBottom
+            )
+            (binding.autoSyncFloatingPill.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.topMargin = top + basePillTop
+                binding.autoSyncFloatingPill.layoutParams = lp
+            }
+            insets
+        }
+        binding.contentArea.onPullRefresh = {
+            (activity as? MainActivity)?.triggerManualEamsSync()
+        }
         binding.contentArea.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
             binding.timetable.setViewportHeight(bottom - top - BottomNavView.contentInset(v))
         }
@@ -193,6 +222,10 @@ class ScheduleFragment : Fragment(), Refreshable {
     override fun onDestroyView() {
         super.onDestroyView()
         binding.root.removeCallbacks(nextClassTick)
+        binding.root.removeCallbacks(eamsBannerHide)
+        binding.root.removeCallbacks(autoSyncPillHide)
+        eamsBannerAnimator?.cancel()
+        eamsBannerAnimator = null
         holidaySheet?.dismiss()
         holidaySheet = null
         leaveFlow.dismiss()
@@ -281,9 +314,11 @@ class ScheduleFragment : Fragment(), Refreshable {
     private fun setState(state: Int) {
         contentState = state
         val hasContent = state == STATE_CONTENT
-        // 有课表时页头由 weekBar 接管（左侧第 N 周 + 日期课表名，右侧周/日切换 + 更多）
+        // 有课表时页头由 weekBar 接管（自带状态栏留白，绝不裁切）；其余状态用标准 AppHeader
+        binding.header.visibility = if (hasContent) View.GONE else View.VISIBLE
         binding.weekBar.visibility = if (hasContent) View.VISIBLE else View.GONE
-        binding.header.setTitle(if (hasContent) "" else getString(R.string.index_default_title))
+        binding.contentArea.pullEnabled = hasContent
+        binding.header.setTitle(getString(R.string.index_default_title))
         binding.scroll.visibility = if (hasContent && !dayViewMode) View.VISIBLE else View.GONE
         binding.dayViewContainer.visibility = if (hasContent && dayViewMode) View.VISIBLE else View.GONE
         binding.loading.visibility = if (state == STATE_LOADING) View.VISIBLE else View.GONE
@@ -345,7 +380,27 @@ class ScheduleFragment : Fragment(), Refreshable {
     private fun showWeekTitle(week: Int) {
         titleWeek = week
         binding.weekTitle.text = getString(R.string.index_week_title, week)
-        binding.weekCaption.text = captionForWeek(week)
+        val s = schedule
+        if (s == null) {
+            binding.weekCurrentPill.visibility = View.GONE
+            binding.weekDateRange.visibility = View.GONE
+            binding.weekScheduleChip.visibility = View.GONE
+            return
+        }
+        val dates = DateUtils.datesForWeek(s.semesterStart, week)
+        binding.weekCurrentPill.visibility = if (week == currentWeekNumber) View.VISIBLE else View.GONE
+        if (dates.isNotEmpty()) {
+            binding.weekDateRange.text = "${dates.first().month}.${dates.first().day}–${dates.last().month}.${dates.last().day}"
+            binding.weekDateRange.visibility = View.VISIBLE
+        } else {
+            binding.weekDateRange.visibility = View.GONE
+        }
+        if (s.name.isNotBlank()) {
+            binding.weekScheduleChip.text = s.name
+            binding.weekScheduleChip.visibility = View.VISIBLE
+        } else {
+            binding.weekScheduleChip.visibility = View.GONE
+        }
     }
 
     /**
@@ -406,6 +461,246 @@ class ScheduleFragment : Fragment(), Refreshable {
         }
     }
 
+    // ===== 首页教务同步反馈：自动同步浮层微徽章（0 位移）+ 手动下拉展开状态条 =====
+
+    private val eamsBannerHide = Runnable { hideEamsSyncBanner() }
+    private val autoSyncPillHide = Runnable { hideAutoSyncPill() }
+    private var eamsBannerAnimator: ValueAnimator? = null
+    private var eamsBannerHiding = false
+
+    /** 自动同步完成时的顶部浮层微胶囊：绝对覆盖在顶部，不改变课表高度与用户视角。 */
+    fun showAutoSyncPill(
+        iconState: SyncStatusIconView.State,
+        message: String,
+        actionLabel: String? = null,
+        autoHideMs: Long = 2_200L,
+        onAction: (() -> Unit)? = null
+    ) {
+        val b = _binding ?: return
+        b.root.removeCallbacks(autoSyncPillHide)
+        val pill = b.autoSyncFloatingPill
+        b.autoSyncPillIcon.state = iconState
+        b.autoSyncPillText.text = message
+        if (actionLabel != null && onAction != null) {
+            b.autoSyncPillAction.text = actionLabel
+            b.autoSyncPillAction.visibility = View.VISIBLE
+            pill.setOnClickListener {
+                hideAutoSyncPill()
+                onAction()
+            }
+        } else {
+            b.autoSyncPillAction.visibility = View.GONE
+            pill.setOnClickListener { hideAutoSyncPill() }
+        }
+        pill.animate().cancel()
+        if (pill.visibility != View.VISIBLE) {
+            pill.visibility = View.VISIBLE
+            if (Motion.enabled()) {
+                pill.alpha = 0f
+                pill.scaleX = 0.88f
+                pill.scaleY = 0.88f
+                pill.translationY = -Rpx.dp(10f).toFloat()
+                pill.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationY(0f)
+                    .setDuration(260L)
+                    .setInterpolator(Motion.EASE_OUT)
+                    .start()
+            }
+        }
+        b.root.postDelayed(autoSyncPillHide, autoHideMs)
+    }
+
+    fun hideAutoSyncPill() {
+        val b = _binding ?: return
+        b.root.removeCallbacks(autoSyncPillHide)
+        val pill = b.autoSyncFloatingPill
+        if (pill.visibility != View.VISIBLE) return
+        if (!Motion.enabled()) {
+            pill.visibility = View.GONE
+            return
+        }
+        pill.animate().cancel()
+        pill.animate()
+            .alpha(0f)
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .translationY(-Rpx.dp(8f).toFloat())
+            .setDuration(190L)
+            .setInterpolator(Motion.EASE_OUT)
+            .withEndAction {
+                val cur = _binding ?: return@withEndAction
+                cur.autoSyncFloatingPill.visibility = View.GONE
+                cur.autoSyncFloatingPill.alpha = 1f
+                cur.autoSyncFloatingPill.scaleX = 1f
+                cur.autoSyncFloatingPill.scaleY = 1f
+                cur.autoSyncFloatingPill.translationY = 0f
+            }
+            .start()
+    }
+
+    /** 仅在用户手动下拉触发主动同步时，于周次顶栏与下一节课之间平滑展开状态条（高度+透明协同动画，零残影）。 */
+    fun showEamsSyncBanner(
+        iconState: SyncStatusIconView.State,
+        message: String,
+        bgRes: Int,
+        actionLabel: String? = null,
+        autoHideMs: Long? = null,
+        onAction: (() -> Unit)? = null
+    ) {
+        val b = _binding ?: return
+        b.root.removeCallbacks(eamsBannerHide)
+        val banner = b.eamsSyncBanner
+        val wasHidden = banner.visibility != View.VISIBLE || eamsBannerHiding
+        eamsBannerHiding = false
+        banner.setBackgroundResource(bgRes)
+        b.eamsSyncIcon.state = iconState
+        if (!wasHidden && Motion.enabled() && b.eamsSyncText.text.toString() != message) {
+            b.eamsSyncText.animate().cancel()
+            b.eamsSyncText.alpha = 0.25f
+            b.eamsSyncText.text = message
+            b.eamsSyncText.animate().alpha(1f).setDuration(160L).setInterpolator(Motion.EASE_OUT).start()
+        } else {
+            b.eamsSyncText.text = message
+        }
+        if (actionLabel != null && onAction != null) {
+            b.eamsSyncAction.text = actionLabel
+            b.eamsSyncAction.visibility = View.VISIBLE
+            b.eamsSyncAction.setOnClickListener {
+                hideEamsSyncBanner()
+                onAction()
+            }
+        } else {
+            b.eamsSyncAction.visibility = View.GONE
+            b.eamsSyncAction.setOnClickListener(null)
+        }
+        if (wasHidden) {
+            eamsBannerAnimator?.cancel()
+            banner.animate().cancel()
+            val targetTop = Rpx.dp(6f)
+            val targetBottom = Rpx.dp(4f)
+            val lp = banner.layoutParams as ViewGroup.MarginLayoutParams
+            if (!Motion.enabled()) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                lp.topMargin = targetTop
+                lp.bottomMargin = targetBottom
+                banner.layoutParams = lp
+                banner.alpha = 1f
+                banner.translationY = 0f
+                banner.visibility = View.VISIBLE
+            } else {
+                val parentW = (b.scheduleRoot.width - lp.leftMargin - lp.rightMargin).coerceAtLeast(1)
+                banner.measure(
+                    View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val targetH = banner.measuredHeight.coerceAtLeast(Rpx.dp(42f))
+                val startH = if (banner.visibility == View.VISIBLE) banner.height.coerceIn(0, targetH) else 0
+                val startAlpha = if (banner.visibility == View.VISIBLE) banner.alpha else 0f
+                lp.height = startH
+                lp.topMargin = if (startH == 0) 0 else targetTop
+                lp.bottomMargin = if (startH == 0) 0 else targetBottom
+                banner.layoutParams = lp
+                banner.alpha = startAlpha
+                banner.translationY = 0f
+                banner.visibility = View.VISIBLE
+                eamsBannerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 240L
+                    interpolator = Motion.EASE_OUT
+                    addUpdateListener { anim ->
+                        val cur = _binding ?: return@addUpdateListener
+                        val t = anim.animatedValue as Float
+                        val p = cur.eamsSyncBanner.layoutParams as ViewGroup.MarginLayoutParams
+                        p.height = (startH + (targetH - startH) * t).toInt()
+                        p.topMargin = (targetTop * t).toInt()
+                        p.bottomMargin = (targetBottom * t).toInt()
+                        cur.eamsSyncBanner.layoutParams = p
+                        cur.eamsSyncBanner.alpha = startAlpha + (1f - startAlpha) * t
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (eamsBannerHiding) return
+                            val cur = _binding ?: return
+                            val p = cur.eamsSyncBanner.layoutParams as ViewGroup.MarginLayoutParams
+                            p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                            p.topMargin = targetTop
+                            p.bottomMargin = targetBottom
+                            cur.eamsSyncBanner.layoutParams = p
+                            cur.eamsSyncBanner.alpha = 1f
+                        }
+                    })
+                    start()
+                }
+            }
+        }
+        if (autoHideMs != null) {
+            b.root.postDelayed(eamsBannerHide, autoHideMs)
+        }
+    }
+
+    fun hideEamsSyncBanner(immediate: Boolean = false) {
+        val b = _binding ?: return
+        b.root.removeCallbacks(eamsBannerHide)
+        val banner = b.eamsSyncBanner
+        if (banner.visibility != View.VISIBLE) {
+            eamsBannerHiding = false
+            return
+        }
+        if (eamsBannerHiding && !immediate) return
+        eamsBannerAnimator?.cancel()
+        banner.animate().cancel()
+        // 停止图标旋转动画，避免淡出折叠时继续触发无效重绘
+        b.eamsSyncIcon.state = SyncStatusIconView.State.IDLE
+        if (immediate || !Motion.enabled()) {
+            eamsBannerHiding = false
+            banner.visibility = View.GONE
+            banner.alpha = 0f
+            val lp = banner.layoutParams as ViewGroup.MarginLayoutParams
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.topMargin = Rpx.dp(6f)
+            lp.bottomMargin = Rpx.dp(4f)
+            banner.layoutParams = lp
+            return
+        }
+        eamsBannerHiding = true
+        val lp = banner.layoutParams as ViewGroup.MarginLayoutParams
+        val startH = banner.height.coerceAtLeast(1)
+        val startTop = lp.topMargin
+        val startBottom = lp.bottomMargin
+        val startAlpha = banner.alpha
+        eamsBannerAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 210L
+            interpolator = Motion.EASE_OUT
+            addUpdateListener { anim ->
+                val cur = _binding ?: return@addUpdateListener
+                val t = anim.animatedValue as Float
+                val p = cur.eamsSyncBanner.layoutParams as ViewGroup.MarginLayoutParams
+                p.height = (startH * t).toInt()
+                p.topMargin = (startTop * t).toInt()
+                p.bottomMargin = (startBottom * t).toInt()
+                cur.eamsSyncBanner.layoutParams = p
+                // 透明度略快于高度归零，收口干脆利落、绝无挤压文字残影
+                cur.eamsSyncBanner.alpha = (startAlpha * (t * t)).coerceIn(0f, 1f)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!eamsBannerHiding) return
+                    eamsBannerHiding = false
+                    val cur = _binding ?: return
+                    cur.eamsSyncBanner.visibility = View.GONE
+                    val p = cur.eamsSyncBanner.layoutParams as ViewGroup.MarginLayoutParams
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    p.topMargin = Rpx.dp(6f)
+                    p.bottomMargin = Rpx.dp(4f)
+                    cur.eamsSyncBanner.layoutParams = p
+                }
+            })
+            start()
+        }
+    }
+
     // ===== 下一节课提示条 =====
 
     private var nextClass: NextClass.Info? = null
@@ -430,11 +725,21 @@ class ScheduleFragment : Fragment(), Refreshable {
         val item = info.item
         val ctx = requireContext()
         b.nextClassTitle.text = item.title
+        val place = item.position.trim()
         val timeRange = listOf(item.startTime, item.endTime).filter { it.isNotBlank() }.joinToString("–")
-        b.nextClassSub.text = listOfNotNull(
-            item.position.takeIf { it.isNotBlank() },
-            timeRange.takeIf { it.isNotBlank() }
-        ).joinToString(" · ")
+        val hasPlace = place.isNotBlank()
+        val hasTime = timeRange.isNotBlank()
+        b.nextClassMetaRow.visibility = if (hasPlace || hasTime) View.VISIBLE else View.GONE
+        b.nextClassPlaceIcon.visibility = if (hasPlace) View.VISIBLE else View.GONE
+        b.nextClassPlace.visibility = if (hasPlace) View.VISIBLE else View.GONE
+        b.nextClassPlace.text = place
+        b.nextClassClockIcon.visibility = if (hasTime) View.VISIBLE else View.GONE
+        b.nextClassClock.visibility = if (hasTime) View.VISIBLE else View.GONE
+        b.nextClassClock.text = timeRange
+        (b.nextClassClockIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.marginStart = if (hasPlace) Rpx.dp(10f) else 0
+            b.nextClassClockIcon.layoutParams = lp
+        }
         b.nextClassTime.text = when {
             info.tomorrow -> "${getString(R.string.widget_tomorrow)} ${item.startTime}"
             info.ongoing -> getString(if (item.isEvent) R.string.next_class_event_ends_at else R.string.next_class_ends_at, item.endTime)
@@ -452,6 +757,23 @@ class ScheduleFragment : Fragment(), Refreshable {
             setColor(ContextCompat.getColor(ctx, pillBg))
         }
         b.nextClassTime.setTextColor(ContextCompat.getColor(ctx, pillText))
+        val startMin = parseMinutes(item.startTime)
+        val endMin = parseMinutes(item.endTime)
+        if (info.ongoing && startMin != null && endMin != null && endMin > startMin) {
+            val nowMin = Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
+            val fraction = ((nowMin - startMin).toFloat() / (endMin - startMin).toFloat()).coerceIn(0.05f, 1f)
+            b.nextClassProgressTrack.visibility = View.VISIBLE
+            (b.nextClassProgressFill.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.weight = fraction
+                b.nextClassProgressFill.layoutParams = lp
+            }
+            (b.nextClassProgressRest.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.weight = (1f - fraction).coerceAtLeast(0.001f)
+                b.nextClassProgressRest.layoutParams = lp
+            }
+        } else {
+            b.nextClassProgressTrack.visibility = View.GONE
+        }
         b.nextClassBar.visibility = View.VISIBLE
         b.root.postDelayed(nextClassTick, 60_000L - now % 60_000L + 500L)
     }
@@ -751,11 +1073,14 @@ class ScheduleFragment : Fragment(), Refreshable {
                 item.startSection == item.endSection -> getString(R.string.day_view_section_single, item.startSection)
                 else -> getString(R.string.day_view_section_range, item.startSection, item.endSection)
             }
-            card.dayPlace.text = listOfNotNull(
-                item.position.takeIf { it.isNotBlank() },
-                sectionLabel
-            ).joinToString(" · ")
-            card.dayPlaceRow.visibility = if (card.dayPlace.text.isEmpty()) View.GONE else View.VISIBLE
+            val hasPos = item.position.isNotBlank()
+            val hasSec = !sectionLabel.isNullOrBlank()
+            card.dayPlaceIcon.visibility = if (hasPos) View.VISIBLE else View.GONE
+            card.dayPlace.text = item.position
+            card.dayPlace.visibility = if (hasPos) View.VISIBLE else View.GONE
+            card.daySectionChip.text = sectionLabel.orEmpty()
+            card.daySectionChip.visibility = if (hasSec) View.VISIBLE else View.GONE
+            card.dayPlaceRow.visibility = if (hasPos || hasSec) View.VISIBLE else View.GONE
 
             if (item.teacher.isNotBlank()) {
                 card.dayTeacherRow.visibility = View.VISIBLE
@@ -785,17 +1110,6 @@ class ScheduleFragment : Fragment(), Refreshable {
         val info = nextClass ?: return
         val item = info.item
         binding.timetable.openBlockAt(info.day, item.title, item.isEvent, item.startTime)
-    }
-
-    /** 周次下面那一行：「本周 · 11.9–11.15 · 课表名」，没有的部分不写；太长时从末尾的课表名开始省略。 */
-    private fun captionForWeek(week: Int): String {
-        val s = schedule ?: return ""
-        val dates = DateUtils.datesForWeek(s.semesterStart, week)
-        return listOfNotNull(
-            getString(R.string.index_current_week).takeIf { week == currentWeekNumber },
-            dates.takeIf { it.isNotEmpty() }?.let { "${it.first().month}.${it.first().day}–${it.last().month}.${it.last().day}" },
-            s.name.takeIf { it.isNotBlank() }
-        ).joinToString(" · ")
     }
 
     private fun showWeekPicker() {
@@ -1203,6 +1517,9 @@ class ScheduleFragment : Fragment(), Refreshable {
                     .putExtra(EamsWebActivity.EXTRA_EXAMS, true)
                     .putExtra(EamsWebActivity.EXTRA_EXAM_TERM, current.eamsTerm?.toJson()?.toString()))
             })
+            if (EamsAutomation.freeRoomsAvailable) add(ActionSheet.Item(getString(R.string.free_rooms_title), R.drawable.ic_nav_schedule, group = 0) {
+                startActivity(Intent(requireContext(), FreeRoomsActivity::class.java))
+            })
             if (current.isOwner && isTeachingWeek) add(ActionSheet.Item(getString(R.string.holiday_title), R.drawable.ic_menu_holiday, group = 1) {
                 showHolidaySheet(currentWeek, day)
             })
@@ -1492,7 +1809,11 @@ class ScheduleFragment : Fragment(), Refreshable {
                     applyUpdatedSchedule(updated)
                     holidaySheet?.applySchedule(schedule ?: updated)
                 }
-                if (afterSave == null) Ui.toastSuccess(requireContext(), successMessage(updated)) else afterSave(updated)
+                if (afterSave == null) {
+                    Ui.toastSuccess(requireContext(), successMessage(updated))
+                } else {
+                    afterSave(updated)
+                }
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 holidaySheet?.setSaving(false)

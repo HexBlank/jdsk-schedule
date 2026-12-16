@@ -74,10 +74,12 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="17dp"
-                android:layout_height="17dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="11dp"
+                android:background="@drawable/bg_card"
                 android:importantForAccessibility="no"
+                android:padding="6dp"
                 android:src="@drawable/ic_clock" />
 
             <TextView
@@ -86,7 +88,8 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:textColor="@color/text_primary"
-                android:textSize="@dimen/text_body" />
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout
@@ -98,10 +101,12 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="17dp"
-                android:layout_height="17dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="11dp"
+                android:background="@drawable/bg_card"
                 android:importantForAccessibility="no"
+                android:padding="6dp"
                 android:src="@drawable/ic_calendar" />
 
             <TextView
@@ -123,10 +128,12 @@
             android:visibility="gone">
 
             <ImageView
-                android:layout_width="17dp"
-                android:layout_height="17dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="11dp"
+                android:background="@drawable/bg_card"
                 android:importantForAccessibility="no"
+                android:padding="6dp"
                 android:src="@drawable/ic_person" />
 
             <TextView

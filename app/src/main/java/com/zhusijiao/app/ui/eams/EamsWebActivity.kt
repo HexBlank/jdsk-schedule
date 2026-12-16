@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.zhusijiao.app.AppConfig
+import com.zhusijiao.app.data.Prefs
 import com.zhusijiao.app.R
 import com.zhusijiao.app.data.EamsImportLog
 import com.zhusijiao.app.databinding.ActivityEamsWebBinding
@@ -38,6 +39,7 @@ import com.zhusijiao.app.domain.EamsTerm
 import com.zhusijiao.app.ui.common.ActionSheet
 import com.zhusijiao.app.ui.common.AppToast
 import com.zhusijiao.app.ui.common.BaseActivity
+import com.zhusijiao.app.ui.eams.automation.EamsSchoolPages
 import com.zhusijiao.app.util.Rpx
 import com.zhusijiao.app.util.Ui
 import org.json.JSONArray
@@ -53,6 +55,7 @@ class EamsWebActivity : BaseActivity() {
     private lateinit var binding: ActivityEamsWebBinding
     private var delivered = false
     private val examMode by lazy { intent.getBooleanExtra(EXTRA_EXAMS, false) }
+    private val sessionOnly by lazy { intent.getBooleanExtra(EXTRA_SESSION_ONLY, false) }
     private val expectedExamTerm by lazy {
         intent.getStringExtra(EXTRA_EXAM_TERM)?.let { raw ->
             runCatching { EamsTerm.fromJson(JSONObject(raw)) }.getOrNull()
@@ -108,6 +111,11 @@ class EamsWebActivity : BaseActivity() {
         }
         binding.header.addAction(modeToggle)
         binding.importActionBtn.setOnClickListener { manualRun() }
+        if (sessionOnly) {
+            binding.header.setTitle(getString(R.string.eams_login_required))
+            binding.bottomBar.visibility = View.GONE
+            binding.step3.visibility = View.GONE
+        }
         if (examMode) {
             examSelection = savedInstanceState?.getString(STATE_EXAM_SELECTION)
             binding.header.setTitle(getString(R.string.exam_import))
@@ -161,11 +169,14 @@ class EamsWebActivity : BaseActivity() {
         }
 
         // JS 桥只在这里注入一次；来源可信性改在 Bridge 每个方法里按当前地址校验。
-        binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
+        if (!sessionOnly) binding.webView.addJavascriptInterface(Bridge(), "ZSJBridge")
 
         binding.webView.webViewClient = object : WebViewClient() {
+            private var sessionHttpError = false
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                sessionHttpError = false
                 val safeUrl = EamsImportLog.sanitizeUrl(url.orEmpty())
                 diagSession.setCurrentUrl(safeUrl)
                 diagSession.recordEvent("page_started", JSONObject().put("url", safeUrl))
@@ -191,6 +202,17 @@ class EamsWebActivity : BaseActivity() {
                 )
                 updateStepIndicator(url.orEmpty())
                 if (desktopMode) view?.let { injectDesktopViewportFix(it) }
+                if (sessionOnly) {
+                    val coursePage = url?.takeIf { !delivered && !sessionHttpError && it == view?.url }
+                        ?.let(EamsSchoolPages::coursePage)
+                    if (coursePage != null && Uri.parse(coursePage).lastPathSegment?.startsWith("login", ignoreCase = true) != true) {
+                        Prefs.eamsCoursePage = coursePage
+                        delivered = true
+                        setResult(RESULT_OK)
+                        finish()
+                    }
+                    return
+                }
                 if (!examMode && url != null && hostAllowed(url)) view?.evaluateJavascript(exportScript, null)
                 if (examMode && url == view?.url && isExamPage(url.orEmpty()) && !examPageReady) {
                     examPageReady = true
@@ -233,6 +255,7 @@ class EamsWebActivity : BaseActivity() {
                 errorResponse: WebResourceResponse?
             ) {
                 super.onReceivedHttpError(view, request, errorResponse)
+                if (sessionOnly && request?.isForMainFrame == true) sessionHttpError = true
                 val reqUrl = request?.url?.toString().orEmpty()
                 if (request?.isForMainFrame == true || reqUrl.contains("/eams", ignoreCase = true)) {
                     diagSession.recordEvent(
@@ -556,9 +579,11 @@ class EamsWebActivity : BaseActivity() {
         delivered = true
         cancelWatchdog()
         AppToast.dismissLoading()
-        // 解析成功后也把完整原始日志落盘，进入导入预览页发现数据异常时仍可上报或导出。
+        // 解析成功后保留诊断日志，导入预览页发现数据异常时可以上报或导出。
         EamsImportLog.saveLastLocally(diagSession.buildPayload(webView = binding.webView))
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_JSON, json))
+        val result = Intent().putExtra(EXTRA_JSON, json)
+        binding.webView.url?.let(EamsSchoolPages::coursePage)?.let { result.putExtra(EXTRA_COURSE_PAGE, it) }
+        setResult(RESULT_OK, result)
         finish()
     }
 
@@ -740,6 +765,8 @@ class EamsWebActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_JSON = "json"
+        internal const val EXTRA_COURSE_PAGE = "coursePage"
+        internal const val EXTRA_SESSION_ONLY = "sessionOnly"
         const val EXTRA_EXAMS = "exams"
         const val EXTRA_EXAM_TERM = "examTerm"
         private const val STATE_EXAM_SELECTION = "examSelection"
