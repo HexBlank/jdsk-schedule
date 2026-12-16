@@ -63,7 +63,8 @@ function buildApp({ config, db, logger = true } = {}) {
 
   app.get('/healthz', async () => ({ ok: true, service: 'zhusijiao-api' }))
 
-  // 每台分发服务器独立配置，改文件立即生效。缺失或格式错误时停用自动操作。
+  // 教务辅助功能开关：默认全部开启（读取 .env 中 EAMS_* 配置），
+  // 也可在 APP_FILES_DIR/eams-automation.json 中显式设为 false 实时热关停，无需重启服务。
   app.get('/app/eams-automation.json', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     let flags
@@ -74,9 +75,9 @@ function buildApp({ config, db, logger = true } = {}) {
       flags = null
     }
     return {
-      autoRefresh: flags?.autoRefresh === true,
-      autoLogin: flags?.autoLogin === true,
-      freeClassrooms: flags?.freeClassrooms === true
+      autoRefresh: typeof flags?.autoRefresh === 'boolean' ? flags.autoRefresh : config.eamsAutoRefresh,
+      autoLogin: typeof flags?.autoLogin === 'boolean' ? flags.autoLogin : config.eamsAutoLogin,
+      freeClassrooms: typeof flags?.freeClassrooms === 'boolean' ? flags.freeClassrooms : config.eamsFreeClassrooms
     }
   })
 

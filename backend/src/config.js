@@ -11,6 +11,11 @@ function readConfig(overrides = {}) {
     enableDevAuth: String(raw.ENABLE_DEV_AUTH || 'false').toLowerCase() === 'true',
     // 原生 App 的设备匿名登录，默认开启（这是 App 的正式登录方式，不同于仅联调用的 dev 登录）。
     enableDeviceAuth: String(raw.ENABLE_DEVICE_AUTH === undefined ? 'true' : raw.ENABLE_DEVICE_AUTH).toLowerCase() !== 'false',
+    // 教务辅助功能（课表自动同步、自动登录、空闲教室），默认全部开启；
+    // 仅在显式设为 false 时关闭（也可通过 APP_FILES_DIR/eams-automation.json 热覆盖）。
+    eamsAutoRefresh: String(raw.EAMS_AUTO_REFRESH === undefined ? 'true' : raw.EAMS_AUTO_REFRESH).toLowerCase() !== 'false',
+    eamsAutoLogin: String(raw.EAMS_AUTO_LOGIN === undefined ? 'true' : raw.EAMS_AUTO_LOGIN).toLowerCase() !== 'false',
+    eamsFreeClassrooms: String(raw.EAMS_FREE_CLASSROOMS === undefined ? 'true' : raw.EAMS_FREE_CLASSROOMS).toLowerCase() !== 'false',
     trustProxy: raw.TRUST_PROXY || '127.0.0.1',
     appFilesDir: raw.APP_FILES_DIR ? path.resolve(raw.APP_FILES_DIR) : path.resolve(__dirname, '../public/app'),
     diagnosticsDir: raw.DIAGNOSTICS_DIR

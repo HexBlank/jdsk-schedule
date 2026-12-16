@@ -1,5 +1,5 @@
 {
-  "autoRefresh": false,
-  "autoLogin": false,
-  "freeClassrooms": false
+  "autoRefresh": true,
+  "autoLogin": true,
+  "freeClassrooms": true
 }

@@ -39,24 +39,39 @@ function check(name, cond, extra) {
 
   const automationUrl = '/app/eams-automation.json'
   const automationFile = path.join(appFilesDir, 'eams-automation.json')
-  const disabled = await app.inject(automationUrl)
-  check('教务自动化默认关闭', disabled.json().autoRefresh === false &&
-    disabled.json().autoLogin === false && disabled.json().freeClassrooms === false &&
-    disabled.headers['cache-control'] === 'no-store')
-  fs.writeFileSync(automationFile, JSON.stringify({ autoRefresh: true, autoLogin: false }))
-  const refreshOnly = (await app.inject(automationUrl)).json()
+  const defaults = await app.inject(automationUrl)
+  check('教务辅助功能默认全部开启', defaults.json().autoRefresh === true &&
+    defaults.json().autoLogin === true && defaults.json().freeClassrooms === true &&
+    defaults.headers['cache-control'] === 'no-store')
   fs.writeFileSync(automationFile, JSON.stringify({ autoRefresh: false, autoLogin: true }))
-  const loginOnly = (await app.inject(automationUrl)).json()
-  check('教务自动刷新和自动登录可分别关停', refreshOnly.autoRefresh === true &&
-    refreshOnly.autoLogin === false && loginOnly.autoRefresh === false && loginOnly.autoLogin === true)
-  fs.writeFileSync(automationFile, JSON.stringify({ freeClassrooms: true }))
-  const roomsOnly = (await app.inject(automationUrl)).json()
-  check('空闲教室可独立启用', roomsOnly.freeClassrooms === true &&
-    roomsOnly.autoRefresh === false && roomsOnly.autoLogin === false && loginOnly.freeClassrooms === false)
+  const refreshClosed = (await app.inject(automationUrl)).json()
+  fs.writeFileSync(automationFile, JSON.stringify({ autoRefresh: true, autoLogin: false, freeClassrooms: false }))
+  const loginAndRoomsClosed = (await app.inject(automationUrl)).json()
+  check('教务自动刷新、自动登录和空闲教室可分别关闭', refreshClosed.autoRefresh === false &&
+    refreshClosed.autoLogin === true && refreshClosed.freeClassrooms === true &&
+    loginAndRoomsClosed.autoRefresh === true && loginAndRoomsClosed.autoLogin === false &&
+    loginAndRoomsClosed.freeClassrooms === false)
   fs.writeFileSync(automationFile, '{')
   const malformed = (await app.inject(automationUrl)).json()
-  check('教务自动化配置损坏时关闭', malformed.autoRefresh === false &&
-    malformed.autoLogin === false && malformed.freeClassrooms === false)
+  check('教务配置损坏时回退默认开启', malformed.autoRefresh === true &&
+    malformed.autoLogin === true && malformed.freeClassrooms === true)
+  fs.unlinkSync(automationFile)
+
+  const envDisabledConfig = readConfig({
+    NODE_ENV: 'development',
+    DATABASE_PATH: ':memory:',
+    APP_FILES_DIR: appFilesDir,
+    DIAGNOSTICS_DIR: diagnosticsDir,
+    EAMS_AUTO_REFRESH: 'false',
+    EAMS_FREE_CLASSROOMS: 'false'
+  })
+  const envDisabledDb = openDatabase(':memory:')
+  const envDisabledApp = buildApp({ config: envDisabledConfig, db: envDisabledDb, logger: false })
+  await envDisabledApp.ready()
+  const envDisabled = (await envDisabledApp.inject(automationUrl)).json()
+  check('环境变量可单独关闭教务辅助功能', envDisabled.autoRefresh === false &&
+    envDisabled.autoLogin === true && envDisabled.freeClassrooms === false)
+  await envDisabledApp.close()
 
   const release = await app.inject({ method: 'GET', url: '/app/release.json' })
   check('版本信息 release.json', release.statusCode === 200 && release.json().versionName === '1.1.0')

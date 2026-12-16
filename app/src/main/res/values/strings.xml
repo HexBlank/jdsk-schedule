@@ -416,7 +416,9 @@
     <string name="eams_password_delete_title">删除密码？</string>
     <string name="eams_password_delete_message">删除后需要重新保存密码才能自动登录。</string>
     <string name="eams_password_delete_failed">密码删除失败</string>
+    <string name="eams_sync_caption_ok">已同步</string>
     <string name="eams_login_required">需要登录教务</string>
+    <string name="eams_login_required_desc">登录状态已过期，请前往教务同步页重新登录</string>
     <string name="eams_login_action">去登录</string>
     <string name="eams_preview_confirmation">「%1$s」的课程和作息将被替换，已有的手动调课和调休将被清除。</string>
     <string name="free_rooms_title">空闲教室</string>

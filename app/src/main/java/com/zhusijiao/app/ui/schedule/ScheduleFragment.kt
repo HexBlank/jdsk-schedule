@@ -224,6 +224,8 @@ class ScheduleFragment : Fragment(), Refreshable {
         binding.root.removeCallbacks(nextClassTick)
         binding.root.removeCallbacks(eamsBannerHide)
         binding.root.removeCallbacks(autoSyncPillHide)
+        binding.root.removeCallbacks(restoreScheduleChip)
+        syncedCaptionShowing = false
         eamsBannerAnimator?.cancel()
         eamsBannerAnimator = null
         holidaySheet?.dismiss()
@@ -395,11 +397,8 @@ class ScheduleFragment : Fragment(), Refreshable {
         } else {
             binding.weekDateRange.visibility = View.GONE
         }
-        if (s.name.isNotBlank()) {
-            binding.weekScheduleChip.text = s.name
-            binding.weekScheduleChip.visibility = View.VISIBLE
-        } else {
-            binding.weekScheduleChip.visibility = View.GONE
+        if (!syncedCaptionShowing) {
+            applyDefaultScheduleChip(s.name)
         }
     }
 
@@ -465,8 +464,119 @@ class ScheduleFragment : Fragment(), Refreshable {
 
     private val eamsBannerHide = Runnable { hideEamsSyncBanner() }
     private val autoSyncPillHide = Runnable { hideAutoSyncPill() }
+    private val restoreScheduleChip = Runnable { restoreSyncedCaption() }
+    private var syncedCaptionShowing = false
     private var eamsBannerAnimator: ValueAnimator? = null
     private var eamsBannerHiding = false
+
+    /**
+     * 后台静默同步完成（无变化）时的极轻无打扰提示：
+     * 将周次副行中的课表名胶囊柔和淡变为淡绿「已同步」，1.8 秒后再平滑淡回原样。
+     */
+    fun flashSyncedCaption() {
+        val b = _binding ?: return
+        val ctx = context ?: return
+        if (b.weekBar.visibility != View.VISIBLE) return
+        val chip = b.weekScheduleChip
+        b.root.removeCallbacks(restoreScheduleChip)
+        chip.animate().cancel()
+        syncedCaptionShowing = true
+        val applySyncedStyle = {
+            chip.text = getString(R.string.eams_sync_caption_ok)
+            chip.setBackgroundResource(R.drawable.bg_pill_mint)
+            chip.setTextColor(ContextCompat.getColor(ctx, R.color.pill_mint_fg))
+            chip.typeface = Typeface.DEFAULT_BOLD
+            chip.visibility = View.VISIBLE
+        }
+        if (!Motion.enabled()) {
+            applySyncedStyle()
+            chip.alpha = 1f
+            chip.translationY = 0f
+        } else {
+            val shift = Rpx.dp(3f).toFloat()
+            if (chip.visibility == View.VISIBLE) {
+                chip.animate()
+                    .alpha(0f)
+                    .translationY(-shift)
+                    .setDuration(110L)
+                    .setInterpolator(Motion.EASE_OUT)
+                    .withEndAction {
+                        if (_binding == null || !syncedCaptionShowing) return@withEndAction
+                        applySyncedStyle()
+                        chip.translationY = shift
+                        chip.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(190L)
+                            .setInterpolator(Motion.EASE_OUT)
+                            .start()
+                    }
+                    .start()
+            } else {
+                applySyncedStyle()
+                chip.alpha = 0f
+                chip.translationY = shift
+                chip.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(200L)
+                    .setInterpolator(Motion.EASE_OUT)
+                    .start()
+            }
+        }
+        b.root.postDelayed(restoreScheduleChip, 1_800L)
+    }
+
+    private fun restoreSyncedCaption() {
+        val b = _binding ?: return
+        if (!syncedCaptionShowing) return
+        syncedCaptionShowing = false
+        val chip = b.weekScheduleChip
+        val name = schedule?.name.orEmpty()
+        chip.animate().cancel()
+        if (!Motion.enabled()) {
+            applyDefaultScheduleChip(name)
+            return
+        }
+        val shift = Rpx.dp(3f).toFloat()
+        chip.animate()
+            .alpha(0f)
+            .translationY(shift)
+            .setDuration(120L)
+            .setInterpolator(Motion.EASE_OUT)
+            .withEndAction {
+                if (_binding == null || syncedCaptionShowing) return@withEndAction
+                applyDefaultScheduleChip(schedule?.name.orEmpty())
+                if (chip.visibility == View.VISIBLE) {
+                    chip.alpha = 0f
+                    chip.translationY = -shift
+                    chip.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(200L)
+                        .setInterpolator(Motion.EASE_OUT)
+                        .start()
+                }
+            }
+            .start()
+    }
+
+    private fun applyDefaultScheduleChip(name: String) {
+        val b = _binding ?: return
+        val ctx = context ?: return
+        val chip = b.weekScheduleChip
+        chip.setBackgroundResource(R.drawable.bg_pill_neutral)
+        chip.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+        chip.typeface = Typeface.DEFAULT
+        chip.alpha = 1f
+        chip.translationY = 0f
+        if (name.isNotBlank()) {
+            chip.text = name
+            chip.visibility = View.VISIBLE
+        } else {
+            chip.visibility = View.GONE
+        }
+    }
 
     /** 自动同步完成时的顶部浮层微胶囊：绝对覆盖在顶部，不改变课表高度与用户视角。 */
     fun showAutoSyncPill(

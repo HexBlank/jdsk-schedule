@@ -29,13 +29,22 @@ internal class EamsAutoRefresh(private val host: ViewGroup) {
         data class Preview(val schedule: ParsedSchedule, val target: Schedule?) : Result
     }
 
-    suspend fun check(manual: Boolean = false, onStage: ((Stage) -> Unit)? = null): Result? = checkLock.withLock {
+    suspend fun check(
+        manual: Boolean = false,
+        targetScheduleId: String? = null,
+        onStage: ((Stage) -> Unit)? = null
+    ): Result? = checkLock.withLock {
         if (!manual && !EamsAutomation.checkDue()) return@withLock null
         val allowed = { if (manual) EamsAutomation.refreshAvailable else EamsAutomation.canRefresh }
         log(if (manual) "立即同步" else "开始自动刷新")
         onStage?.invoke(Stage.CONNECTING)
         val result = try {
-            read(allowed, portalTimeout = if (manual) 40_000L else 25_000L, onStage = onStage)
+            read(
+                allowed = allowed,
+                portalTimeout = if (manual) 40_000L else 25_000L,
+                targetScheduleId = targetScheduleId,
+                onStage = onStage
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -60,12 +69,14 @@ internal class EamsAutoRefresh(private val host: ViewGroup) {
     private suspend fun read(
         allowed: () -> Boolean,
         portalTimeout: Long,
+        targetScheduleId: String?,
         onStage: ((Stage) -> Unit)?
     ): Result {
         EamsAutomation.reloadPolicy()
         if (!allowed()) return Result.Unavailable
         EamsAutomation.recordCheck()
-        val activeId = Prefs.activeScheduleId
+        val pinnedTarget = targetScheduleId?.takeIf { it.isNotBlank() }
+        val activeId = pinnedTarget ?: Prefs.activeScheduleId
         val login = EamsAutoLogin(host.context)
         val session = EamsWebSession(host, allowed) { view, page ->
             onStage?.invoke(Stage.LOGGING_IN)
@@ -82,7 +93,7 @@ internal class EamsAutoRefresh(private val host: ViewGroup) {
         }
         if (result != null && allowed()) EamsAutomation.reloadPolicy()
         if (!allowed()) return Result.Unavailable
-        if (activeId != Prefs.activeScheduleId) return Result.Failed
+        if (pinnedTarget == null && activeId != Prefs.activeScheduleId) return Result.Failed
         return when (result) {
             EamsWebSession.Result.NeedsLogin -> Result.NeedsLogin
             is EamsWebSession.Result.Data -> {
@@ -90,19 +101,24 @@ internal class EamsAutoRefresh(private val host: ViewGroup) {
                 if (result.value.optString("code") == "multiple_projects") Result.ChooseProjects
                 else {
                     onStage?.invoke(Stage.COMPARING)
-                    compare(result.value, activeId, allowed)
+                    compare(result.value, activeId, followActive = pinnedTarget == null, allowed = allowed)
                 }
             }
             is EamsWebSession.Result.HttpFailure, null -> Result.Failed
         }
     }
 
-    private suspend fun compare(json: JSONObject, activeId: String, allowed: () -> Boolean): Result {
+    private suspend fun compare(
+        json: JSONObject,
+        targetId: String,
+        followActive: Boolean,
+        allowed: () -> Boolean
+    ): Result {
         val imported = withContext(Dispatchers.Default) { EamsParser.normalizeJsonPackage(json) }
-        val target = if (activeId.isBlank()) null else ApiClient.listSchedules()
-            .firstOrNull { it.id == activeId && it.isOwner }
+        val target = if (targetId.isBlank()) null else ApiClient.listSchedules()
+            .firstOrNull { it.id == targetId && it.isOwner }
         if (!allowed()) return Result.Unavailable
-        if (activeId != Prefs.activeScheduleId) return Result.Failed
+        if (followActive && targetId != Prefs.activeScheduleId) return Result.Failed
         return if (target == null || EamsScheduleChange.hasChanges(target, imported)) {
             Result.Preview(imported, target)
         } else Result.Unchanged

@@ -3,7 +3,6 @@
 
   测试包（默认）：不升版本号，给自己装机看效果。
       .\scripts\build-apks.ps1
-      加 -EamsPreview 可在教务开关接口尚未上线时测试自动刷新、自动登录和空闲教室，预览授权七天有效。
     → dist\preview\jidianshangke-<版本>-<提交>.apk、jidianshangke-self-<版本>-<提交>.apk
       每次先清空 dist\preview\ 里的旧 APK，目录里永远只有最新一次的两个包；
       工作区有未提交改动时提交号后面带 -dirty。
@@ -19,16 +18,12 @@
 #>
 param(
     [switch]$Release,
-    [switch]$SkipTests,
-    [switch]$EamsPreview
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-
-if ($Release -and $EamsPreview) { throw "正式包禁止携带教务预览授权" }
-$eamsPreviewUntil = if ($EamsPreview) { [DateTimeOffset]::UtcNow.AddDays(7).ToUnixTimeMilliseconds() } else { 0 }
 
 $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "E:\Dev\Android\Android Studio\jbr" }
 if (-not (Test-Path -LiteralPath $javaHome)) {
@@ -110,7 +105,7 @@ for ($i = 0; $i -lt $variants.Count; $i++) {
     $v = $variants[$i]
     $target = Join-Path $outDir $names[$i]
     Write-Host "== 构建$($v.Label)（$($v.Api)）"
-    & .\gradlew.bat clean :app:assembleRelease --offline -q "-PapiBaseUrl=$($v.Api)" "-PeamsPreviewUntil=$eamsPreviewUntil"
+    & .\gradlew.bat clean :app:assembleRelease --offline -q "-PapiBaseUrl=$($v.Api)"
     if ($LASTEXITCODE -ne 0) { throw "$($v.Label) 构建失败" }
     Copy-Item app\build\outputs\apk\release\app-release.apk $target -Force
 
@@ -137,10 +132,6 @@ for ($i = 0; $i -lt $variants.Count; $i++) {
 Write-Host ""
 Write-Host "versionCode $versionCode · versionName $versionName · 签名、版本号、域名自检均通过"
 $results | Format-Table -AutoSize
-if ($EamsPreview) {
-    $expiry = [DateTimeOffset]::FromUnixTimeMilliseconds($eamsPreviewUntil).ToOffset([TimeSpan]::FromHours(8))
-    Write-Host "教务预览授权截止：$($expiry.ToString('yyyy-MM-dd HH:mm:ss zzz'))"
-}
 if ($Release) {
     Write-Host "下一步：改两份 release.json（fileName 分别指向上面两个文件），见 backend\public\app\README.md"
 }

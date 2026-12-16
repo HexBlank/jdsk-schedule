@@ -14,7 +14,6 @@ val keystoreProperties = Properties().apply {
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 val apiBaseUrl = providers.gradleProperty("apiBaseUrl").orElse("").get().trimEnd('/')
 val devAuthOpenId = providers.gradleProperty("devAuthOpenId").orElse("").get()
-val eamsPreviewUntil = providers.gradleProperty("eamsPreviewUntil").orElse("0").get().toLong()
 
 android {
     namespace = "com.zhusijiao.app"
@@ -29,7 +28,6 @@ android {
         resourceConfigurations += listOf("zh", "en")
         buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "DEV_AUTH_OPENID", "\"${devAuthOpenId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
-        buildConfigField("long", "EAMS_PREVIEW_UNTIL", "${eamsPreviewUntil}L")
     }
 
     signingConfigs {

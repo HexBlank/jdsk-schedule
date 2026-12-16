@@ -3,7 +3,6 @@ package com.zhusijiao.app.ui.eams.automation
 import android.content.Context
 import android.os.SystemClock
 import com.zhusijiao.app.AppConfig
-import com.zhusijiao.app.BuildConfig
 import com.zhusijiao.app.MainApplication
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -19,7 +18,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 
-/** 教务工具独立授权。手动教务导入无需读取这里的配置。 */
+/** 教务辅助功能远程策略：默认全部开启，仅当服务端明确返回 false 时关闭。 */
 internal object EamsAutomation {
     private const val LEASE_MS = 5 * 60_000L
     private const val AUTO_DEBOUNCE_MS = 8_000L
@@ -46,12 +45,12 @@ internal object EamsAutomation {
     private var policy = Policy()
 
     private data class Policy(
-        val refresh: Boolean = false,
-        val login: Boolean = false,
-        val freeRooms: Boolean = false,
-        val until: Long = 0
+        val refresh: Boolean = true,
+        val login: Boolean = true,
+        val freeRooms: Boolean = true,
+        val checkedUntil: Long = 0L
     ) {
-        val live: Boolean get() = SystemClock.elapsedRealtime() < until
+        val fresh: Boolean get() = SystemClock.elapsedRealtime() < checkedUntil
     }
 
     var autoRefresh: Boolean
@@ -104,9 +103,9 @@ internal object EamsAutomation {
             .apply()
     }
 
-    val refreshAvailable: Boolean get() = policy.live && policy.refresh
-    val loginAvailable: Boolean get() = policy.live && policy.login
-    val freeRoomsAvailable: Boolean get() = policy.live && policy.freeRooms
+    val refreshAvailable: Boolean get() = policy.refresh
+    val loginAvailable: Boolean get() = policy.login
+    val freeRoomsAvailable: Boolean get() = policy.freeRooms
     val canRefresh: Boolean get() = autoRefresh && refreshAvailable
     val canLogIn: Boolean get() = autoLogin && loginAvailable
 
@@ -118,12 +117,12 @@ internal object EamsAutomation {
 
     fun clearLocalSettings() = prefs.edit().clear().apply()
 
-    // 始终向安装包内置的分发服务器取开关。用户指定的数据服务器和更新通道不参与授权。
+    // 向内置分发服务器拉取远程关闭开关：默认全部开启，仅当服务端明确返回 false 时关闭。
     suspend fun reloadPolicy(ifExpired: Boolean = false) = policyLock.withLock {
-        if (ifExpired && policy.live) return@withLock
+        if (ifExpired && policy.fresh) return@withLock
         val url = "${AppConfig.API_BASE_URL.trimEnd('/')}/app/eams-automation.json".toHttpUrlOrNull()
         if (url == null || !url.isHttps) {
-            policy = Policy()
+            policy = Policy(checkedUntil = SystemClock.elapsedRealtime() + LEASE_MS)
             return@withLock
         }
         val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
@@ -139,17 +138,11 @@ internal object EamsAutomation {
                                 val body = it.peekBody(2048).string()
                                 runCatching { JSONObject(body) }.getOrNull()
                             } else null
-                            // 仅在接口尚未上线时使用安装包内的短期测试授权，服务器显式关闭仍然生效。
-                            val previewMs = if (it.code == 404) {
-                                (BuildConfig.EAMS_PREVIEW_UNTIL - System.currentTimeMillis()).coerceAtLeast(0)
-                            } else 0L
-                            val preview = previewMs > 0L
-                            val duration = if (preview) minOf(previewMs, LEASE_MS) else LEASE_MS
                             Policy(
-                                refresh = flags?.opt(AUTO_REFRESH) == true || preview,
-                                login = flags?.opt(AUTO_LOGIN) == true || preview,
-                                freeRooms = flags?.opt(FREE_ROOMS) == true || preview,
-                                until = SystemClock.elapsedRealtime() + duration
+                                refresh = flags?.opt(AUTO_REFRESH) != false,
+                                login = flags?.opt(AUTO_LOGIN) != false,
+                                freeRooms = flags?.opt(FREE_ROOMS) != false,
+                                checkedUntil = SystemClock.elapsedRealtime() + LEASE_MS
                             )
                         } catch (_: IOException) {
                             null
@@ -159,7 +152,7 @@ internal object EamsAutomation {
                 }
             })
         }
-        // 网络故障仅可沿用有效期内的开关。接口撤下、返回错误或数据异常立即停用。
+        // 网络失败时保持当前策略（默认开启）；仅服务端明确返回 false 才关闭对应功能。
         if (response != null) policy = response
     }
 }

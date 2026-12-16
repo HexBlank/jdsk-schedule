@@ -24,6 +24,7 @@ import com.zhusijiao.app.ui.common.ActionSheet
 import com.zhusijiao.app.ui.common.BottomNavView
 import com.zhusijiao.app.ui.common.ExportFlow
 import com.zhusijiao.app.ui.common.Refreshable
+import com.zhusijiao.app.ui.eams.automation.EamsAutomation
 import com.zhusijiao.app.ui.importer.ImportActivity
 import com.zhusijiao.app.ui.join.JoinActivity
 import com.zhusijiao.app.ui.share.ShareActivity
@@ -199,9 +200,14 @@ class LibraryFragment : Fragment(), Refreshable {
         }
     }
 
-    /** 卡片的操作面板：发布者能重新导入、分享；所有人都能导出、删除（订阅者是移除）。 */
+    /** 卡片的操作面板：发布者能立即同步（教务开放时）、重新导入、分享；所有人都能导出、删除（订阅者是移除）。 */
     private fun showActions(item: Schedule, isOwner: Boolean) {
         val actions = buildList {
+            if (isOwner && EamsAutomation.refreshAvailable) {
+                add(ActionSheet.Item(getString(R.string.eams_sync_now), R.drawable.ic_sync, group = 0) {
+                    (activity as? MainActivity)?.triggerManualEamsSync(targetScheduleId = item.id)
+                })
+            }
             if (isOwner) add(ActionSheet.Item(getString(R.string.library_action_update), R.drawable.ic_menu_import, group = 0) {
                 startActivity(Intent(requireContext(), ImportActivity::class.java).putExtra(ImportActivity.EXTRA_ID, item.id))
             })
