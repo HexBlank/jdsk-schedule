@@ -42,7 +42,7 @@ class ExamDetailSheet(
         }
 
         val dateWithDay = formatDateWithWeekday(exam.date)
-        findViewById<TextView>(R.id.sheetSubtitle).text = "$dateWithDay · ${exam.timeText}"
+        findViewById<TextView>(R.id.sheetSubtitle).text = "$dateWithDay  ${exam.timeText}"
 
         val category = exam.category.ifBlank { context.getString(R.string.exam_badge) }
         findViewById<TextView>(R.id.sheetWeeks).text = category

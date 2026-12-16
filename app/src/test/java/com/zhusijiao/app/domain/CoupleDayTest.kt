@@ -100,8 +100,8 @@ class CoupleDayTest {
     @Test
     fun `今天的状态：上课中、空闲并预告下一节、都上完了`() {
         val plan = CoupleDay.plan(schedule(listOf(course("现代汉语", 5, 3, 4), course("心理学", 5, 6, 7))), emptyList(), friday)!!
-        assertEquals("上课中 · 11:30 下课", CoupleDay.statusText(plan, isToday = true, nowMinutes = t("10:20")))
-        assertEquals("空闲 · 14:00 心理学", CoupleDay.statusText(plan, isToday = true, nowMinutes = t("12:00")))
+        assertEquals("上课中  11:30 下课", CoupleDay.statusText(plan, isToday = true, nowMinutes = t("10:20")))
+        assertEquals("空闲  14:00 心理学", CoupleDay.statusText(plan, isToday = true, nowMinutes = t("12:00")))
         assertEquals("今天的课都上完了", CoupleDay.statusText(plan, isToday = true, nowMinutes = t("20:00")))
     }
 
@@ -125,7 +125,7 @@ class CoupleDayTest {
             emptyList(),
             friday
         )!!
-        assertEquals("2 门课 · 07:50–17:40", CoupleDay.statusText(plan, isToday = false, nowMinutes = 0))
+        assertEquals("2 门课  07:50–17:40", CoupleDay.statusText(plan, isToday = false, nowMinutes = 0))
         assertEquals("今天没课", CoupleDay.statusText(CoupleDay.plan(schedule(emptyList()), emptyList(), friday), true, 0))
         assertEquals("还没有课表", CoupleDay.statusText(null, isToday = true, nowMinutes = 0))
     }

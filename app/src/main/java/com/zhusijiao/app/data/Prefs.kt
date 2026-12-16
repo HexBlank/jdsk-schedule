@@ -57,7 +57,10 @@ object Prefs {
     private const val KEY_COUPLE_NOW_LINE = "coupleShowNowLine"
     private const val KEY_COUPLE_HIGHLIGHT_FREE = "coupleHighlightFree"
     private const val KEY_COUPLE_FREE_LABEL = "coupleFreeLabel"
+    private const val KEY_WIDGET_SURFACE_STYLE = "widgetSurfaceStyle"
     private val HEX_COLOR = Regex("^#[0-9A-F]{6}$")
+
+    enum class WidgetSurfaceStyle { SOLID, FROSTED, TRANSPARENT }
 
     private val sp: SharedPreferences by lazy {
         MainApplication.appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -168,6 +171,16 @@ object Prefs {
     var scheduleDayView: Boolean
         get() = sp.getBoolean(KEY_SCHEDULE_VIEW_MODE, false)
         set(value) = sp.edit().putBoolean(KEY_SCHEDULE_VIEW_MODE, value).apply()
+
+    /** 桌面小部件底板样式：纯白圆底（默认）/ 半透明磨砂 / 透明底。 */
+    var widgetSurfaceStyle: WidgetSurfaceStyle
+        get() = runCatching {
+            WidgetSurfaceStyle.valueOf(
+                sp.getString(KEY_WIDGET_SURFACE_STYLE, WidgetSurfaceStyle.SOLID.name)
+                    ?: WidgetSurfaceStyle.SOLID.name
+            )
+        }.getOrDefault(WidgetSurfaceStyle.SOLID)
+        set(value) = sp.edit().putString(KEY_WIDGET_SURFACE_STYLE, value.name).apply()
 
     /**
      * 「停课和日程换了新样式」一次性提示的状态：从旧版本升级上来的用户才提示，全新安装不提示。

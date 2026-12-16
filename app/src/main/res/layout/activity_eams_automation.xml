@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 教务同步独立二级页（FlClash 风格：顶部状态仪表卡 + 柔和图标底托分组列表） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/eamsRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:orientation="vertical">
+
+    <com.zhusijiao.app.ui.common.AppHeader
+        android:id="@+id/header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:animateLayoutChanges="true"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/page_padding"
+            android:paddingTop="8dp"
+            android:paddingEnd="@dimen/page_padding"
+            android:paddingBottom="28dp">
+
+            <!-- ===== 顶部教务状态仪表卡 ===== -->
+            <LinearLayout
+                android:id="@+id/heroCard"
+                style="@style/FormGroup"
+                android:animateLayoutChanges="true"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <FrameLayout
+                        android:id="@+id/statusIconWrap"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
+                        android:background="@drawable/bg_icon_mint">
+
+                        <com.zhusijiao.app.ui.common.SyncStatusIconView
+                            android:id="@+id/statusIcon"
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center" />
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/heroTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_title"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/heroBadge"
+                                style="@style/MetaPill"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/heroNumber"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="@dimen/text_small"
+                                android:visibility="gone" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <ImageView
+                        android:id="@+id/togglePrivacyBtn"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_pill_neutral"
+                        android:clickable="true"
+                        android:contentDescription="@string/eams_hide_info_desc"
+                        android:focusable="true"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_eye_open"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- 同步元信息行：上次同步时间 + 实时/上次结果标签 -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="14dp"
+                    android:background="@color/divider" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/eams_sync_last_time"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="@dimen/text_hint" />
+
+                    <TextView
+                        android:id="@+id/lastSyncValue"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/text_hint" />
+
+                    <TextView
+                        android:id="@+id/syncResultPill"
+                        style="@style/MetaPill"
+                        android:accessibilityLiveRegion="polite"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- 主操作按钮 -->
+                <LinearLayout
+                    android:id="@+id/syncNow"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/bg_primary_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:stateListAnimator="@animator/press_scale">
+
+                    <ImageView
+                        android:id="@+id/syncNowIcon"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginEnd="8dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_sync"
+                        app:tint="@android:color/white" />
+
+                    <TextView
+                        android:id="@+id/syncNowText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/eams_sync_now"
+                        android:textColor="@android:color/white"
+                        android:textSize="@dimen/text_button"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ===== 同步策略 ===== -->
+            <TextView
+                style="@style/FormGroupTitle"
+                android:text="@string/eams_group_sync" />
+
+            <LinearLayout style="@style/FormGroup">
+
+                <LinearLayout
+                    android:id="@+id/refreshRow"
+                    style="@style/FormRow"
+                    android:importantForAccessibility="no"
+                    tools:ignore="KeyboardInaccessibleWidget">
+
+                    <ImageView
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_cyan"
+                        android:src="@drawable/ic_sync"
+                        app:tint="@color/pill_cyan_fg" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/eams_auto_refresh" />
+
+                    <TextView
+                        android:id="@+id/refreshStatus"
+                        style="@style/MetaPill"
+                        android:layout_marginEnd="8dp"
+                        android:visibility="gone" />
+
+                    <com.zhusijiao.app.ui.common.ToggleView
+                        android:id="@+id/refreshToggle"
+                        android:layout_width="52dp"
+                        android:layout_height="34dp"
+                        android:contentDescription="@string/eams_auto_refresh" />
+                </LinearLayout>
+
+                <View
+                    style="@style/FormDivider"
+                    android:layout_marginStart="62dp" />
+
+                <LinearLayout
+                    android:id="@+id/loginRow"
+                    style="@style/FormRow"
+                    android:importantForAccessibility="no"
+                    tools:ignore="KeyboardInaccessibleWidget">
+
+                    <ImageView
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_mint"
+                        android:src="@drawable/ic_shield"
+                        app:tint="@color/pill_mint_fg" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/eams_auto_login" />
+
+                    <TextView
+                        android:id="@+id/loginStatus"
+                        style="@style/MetaPill"
+                        android:layout_marginEnd="8dp"
+                        android:visibility="gone" />
+
+                    <com.zhusijiao.app.ui.common.ToggleView
+                        android:id="@+id/loginToggle"
+                        android:layout_width="52dp"
+                        android:layout_height="34dp"
+                        android:contentDescription="@string/eams_auto_login" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ===== 教务账号 ===== -->
+            <TextView
+                style="@style/FormGroupTitle"
+                android:text="@string/eams_group_account" />
+
+            <LinearLayout style="@style/FormGroup">
+
+                <LinearLayout
+                    android:id="@+id/passwordRow"
+                    style="@style/FormRow"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_blue"
+                        android:src="@drawable/ic_person"
+                        app:tint="@color/pill_blue_fg" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/eams_password" />
+
+                    <TextView
+                        android:id="@+id/passwordState"
+                        style="@style/MetaPill" />
+
+                    <TextView style="@style/FormRowChevron" />
+                </LinearLayout>
+
+                <View
+                    style="@style/FormDivider"
+                    android:layout_marginStart="62dp" />
+
+                <LinearLayout
+                    android:id="@+id/manualLoginRow"
+                    style="@style/FormRow"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_neutral"
+                        android:src="@drawable/ic_nav_schedule"
+                        app:tint="@color/pill_neutral_fg" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/eams_manual_login" />
+
+                    <TextView style="@style/FormRowChevron" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+</LinearLayout>

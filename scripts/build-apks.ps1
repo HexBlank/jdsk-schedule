@@ -3,7 +3,7 @@
 
   测试包（默认）：不升版本号，给自己装机看效果。
       .\scripts\build-apks.ps1
-      加 -EamsPreview 可在教务开关接口尚未上线时测试空闲教室与自动登录，预览授权七天有效。
+      加 -EamsPreview 可在教务开关接口尚未上线时测试自动刷新、自动登录和空闲教室，预览授权七天有效。
     → dist\preview\jidianshangke-<版本>-<提交>.apk、jidianshangke-self-<版本>-<提交>.apk
       每次先清空 dist\preview\ 里的旧 APK，目录里永远只有最新一次的两个包；
       工作区有未提交改动时提交号后面带 -dirty。

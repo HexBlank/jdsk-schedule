@@ -18,6 +18,7 @@ import org.json.JSONObject
 internal class EamsFreeRoomReader(private val host: ViewGroup) {
     sealed interface Reading {
         data class Choices(val options: Map<FreeRoomField, List<FreeRoomOption>>) : Reading
+        data class ChangedChoices(val options: Map<FreeRoomField, List<FreeRoomOption>>) : Reading
         data class Rooms(val snapshot: FreeRoomSnapshot) : Reading
         data class SessionExpired(val beforeQuery: Boolean) : Reading
         data class HttpFailure(val failure: EamsWebSession.Result.HttpFailure) : Reading
@@ -27,6 +28,7 @@ internal class EamsFreeRoomReader(private val host: ViewGroup) {
 
     private val login = EamsAutoLogin(host.context)
     private val source by lazy { host.context.assets.open("eams-free-rooms.js").bufferedReader().use { it.readText() } }
+    private val projectSource by lazy { host.context.assets.open("eams-export.js").bufferedReader().use { it.readText() } }
 
     suspend fun read(query: FreeRoomQuery?): EamsWebSession.Result<Reading>? {
         require(query == null || query.hasCampus)
@@ -41,7 +43,8 @@ internal class EamsFreeRoomReader(private val host: ViewGroup) {
             recoverAfterRead = { it is Reading.SessionExpired && it.beforeQuery }) { view, page ->
             readPage(view, page, query)
         }
-        if (result is EamsWebSession.Result.Data && (result.value is Reading.Choices || result.value is Reading.Rooms)) {
+        if (result is EamsWebSession.Result.Data &&
+            (result.value is Reading.Choices || result.value is Reading.ChangedChoices || result.value is Reading.Rooms)) {
             Prefs.eamsCoursePage = EamsSchoolPages.coursePage(result.page)
         }
         return result
@@ -52,11 +55,13 @@ internal class EamsFreeRoomReader(private val host: ViewGroup) {
         view.evaluate("""
             (function () {
               if (location.href !== $expected) return;
+              window.ZSJHeadless = true;
+              $projectSource
               var state = {events: [], result: null};
               window.ZSJFreeRooms = state;
               ($source)($expected, ${query?.toJson()}, function (phase, status) {
                 state.events.push({phase: phase, status: status});
-              }).then(function (result) {
+              }, window.ZSJExport.prepareDefaultProject).then(function (result) {
                 state.result = result;
               }, function () { state.result = {error: 'script'}; });
             })();
@@ -100,6 +105,7 @@ internal class EamsFreeRoomReader(private val host: ViewGroup) {
                     }
                     "session" -> Reading.SessionExpired(beforeQuery)
                     "busy" -> Reading.Busy
+                    "filter_changed" -> Reading.ChangedChoices(FreeRoomSnapshot.readChoices(result))
                     else -> {
                         log(errors[error] ?: "未识别的教务脚本错误")
                         if (query == null && error == "page_changed") null else Reading.Failed
@@ -123,6 +129,8 @@ internal class EamsFreeRoomReader(private val host: ViewGroup) {
         private val steps = mapOf(
             "requesting_form" to "正在请求学校筛选接口",
             "retrying_form" to "正在重试筛选接口",
+            "project_missing" to "教务会话未选择培养项目",
+            "project_ready" to "已初始化学校默认培养项目",
             "reading_options" to "正在读取学校筛选项",
             "requesting_results" to "正在提交所选条件",
             "next_page" to "正在读取教室结果下一页"
@@ -130,9 +138,9 @@ internal class EamsFreeRoomReader(private val host: ViewGroup) {
         private val errors = mapOf(
             "page_changed" to "读取时教务页面已跳转",
             "network" to "教务接口连接失败",
+            "project_unavailable" to "无法初始化学校默认培养项目",
             "form_action" to "学校查询表单地址或方法不匹配",
             "form_fields" to "学校查询表单字段不匹配",
-            "filter_changed" to "所选条件已从学校选项中移除",
             "campus_required" to "校区未选定，未提交学校查询",
             "campus_unavailable" to "学校表单没有可读的校区选项",
             "result_layout" to "学校教室结果表格格式不匹配",

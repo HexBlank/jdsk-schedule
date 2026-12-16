@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.LayoutInflater
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.isVisible
 import com.zhusijiao.app.R
 
 /** 带图标的分组操作面板；主操作共用空格子面板的双列布局。 */
@@ -11,7 +12,8 @@ class ActionSheet(
     context: Context,
     title: String,
     items: List<Item>,
-    primaryActions: Pair<() -> Unit, () -> Unit>? = null
+    primaryActions: Pair<() -> Unit, () -> Unit>? = null,
+    multiple: Boolean = false
 ) : SheetDialog(context) {
     class Item(
         val label: String,
@@ -19,6 +21,7 @@ class ActionSheet(
         val group: Int = 0,
         val danger: Boolean = false,
         val selected: Boolean? = null,
+        val value: String? = null,
         val onClick: () -> Unit
     )
 
@@ -26,6 +29,10 @@ class ActionSheet(
         setContentView(R.layout.dialog_action_sheet)
         setCanceledOnTouchOutside(true)
         findViewById<TextView>(R.id.actionSheetTitle).text = title
+        findViewById<TextView>(R.id.actionSheetDone).apply {
+            isVisible = multiple
+            setOnClickListener { dismiss() }
+        }
         val rows = findViewById<LinearLayout>(R.id.actionSheetRows)
         primaryActions?.let { (course, event) ->
             val tiles = LayoutInflater.from(context).inflate(R.layout.include_add_entry_choices, rows, false)
@@ -37,10 +44,12 @@ class ActionSheet(
             val container = MenuRows.group(rows)
             group.forEachIndexed { index, item ->
                 if (index > 0) MenuRows.divider(container)
-                container.addView(MenuRows.row(container, item.label, item.icon, item.danger, item.selected) {
-                    dismiss()
+                val toggle = multiple && item.selected != null
+                val row = MenuRows.row(container, item.label, item.icon, item.danger, item.selected, toggle, item.value) { row ->
+                    if (toggle) MenuRows.setSelected(row, !row.isSelected) else dismiss()
                     item.onClick()
-                })
+                }
+                container.addView(row)
             }
         }
     }

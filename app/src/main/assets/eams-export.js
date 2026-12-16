@@ -855,16 +855,26 @@
     };
   }
 
+  async function prepareDefaultProject() {
+    var entry = await loadCourseEntry(null);
+    var projects = extractCourseProjects(entry.html);
+    var selected = projects.find(function (project) { return project.selected; });
+    if (projects.length && !selected) return false;
+    await resolveProjectInfo(entry, selected || null, null);
+    return true;
+  }
+
   function requestScheduleData() {
     var operation = {result: null};
     window.ZSJScheduleRequest = operation;
     var trace = createTrace('course');
-    loadCourseEntry(trace).then(function (entry) {
+    loadCourseEntry(trace).then(async function (entry) {
       // 本地课表没有记录导入时的项目组合，多项目由手动导入选择。
-      if (extractCourseProjects(entry.html).length) throw new Error('请选择培养项目');
-      return fetchProjectsSequentially(entry, [null], trace);
-    }).then(function (result) {
-      operation.result = schedulePackage(result);
+      if (extractCourseProjects(entry.html).length) {
+        operation.result = {error: true, code: 'multiple_projects'};
+        return;
+      }
+      operation.result = schedulePackage(await fetchProjectsSequentially(entry, [null], trace));
     }).catch(function () {
       operation.result = {error: true};
     });
@@ -975,7 +985,7 @@
   }
 
   function installButton() {
-    if (!document.body || window.ZSJExamMode || window.ZSJAutoRefresh) return;
+    if (!document.body || window.ZSJExamMode || window.ZSJAutoRefresh || window.ZSJHeadless) return;
     var existing = document.getElementById('zsj-export-btn');
     if (existing) { window.ZSJExport.__button = existing; return; }
     var button = document.createElement('button');
@@ -996,6 +1006,7 @@
     run: run,
     requestExamData: requestExamData,
     requestScheduleData: requestScheduleData,
+    prepareDefaultProject: prepareDefaultProject,
     installButton: installButton,
     captureSnapshot: capturePageSnapshot,
     __button: null,

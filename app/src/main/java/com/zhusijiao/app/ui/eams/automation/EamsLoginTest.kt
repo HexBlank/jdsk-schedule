@@ -1,12 +1,11 @@
 package com.zhusijiao.app.ui.eams.automation
 
 import android.view.ViewGroup
-import android.webkit.WebView
 import com.zhusijiao.app.data.Prefs
-import kotlinx.coroutines.delay
-import org.json.JSONObject
 
 internal class EamsLoginTest(private val host: ViewGroup) {
+    enum class Stage { CONNECTING, LOGGING_IN, READING_PROFILE }
+
     sealed interface Result {
         data class Profile(val name: String, val number: String, val submitted: Boolean) : Result
         data object Disabled : Result
@@ -15,41 +14,27 @@ internal class EamsLoginTest(private val host: ViewGroup) {
         data object ProfileUnavailable : Result
     }
 
-    suspend fun check(account: EamsCredentials.Account): Result {
+    suspend fun check(account: EamsCredentials.Account, onStage: ((Stage) -> Unit)? = null): Result {
+        onStage?.invoke(Stage.CONNECTING)
         EamsAutomation.reloadPolicy()
         if (!EamsAutomation.loginAvailable) return Result.Disabled
         val login = EamsAutoLogin(host.context, account)
         val session = EamsWebSession(host, { EamsAutomation.loginAvailable }) { view, page ->
+            onStage?.invoke(Stage.LOGGING_IN)
             login.submitIfReady(view, page) { EamsAutomation.loginAvailable }
         }
-        val result = session.testLogin(::readProfile)
+        val result = session.testLogin { view, page ->
+            onStage?.invoke(Stage.READING_PROFILE)
+            EamsStudentProfileReader.read(host.context, view, page, { EamsAutomation.loginAvailable }, timeoutMs = 15_000L)
+        }
         if (!EamsAutomation.loginAvailable) return Result.Disabled
         if (result !is EamsWebSession.Result.Data) return Result.Failed
-        val data = result.value
-        val number = data.optString("number")
+        val profile = result.value
+        val number = profile.number
         if (number.isBlank()) return Result.ProfileUnavailable
         if (!number.equals(account.username, ignoreCase = true)) return Result.DifferentAccount
         Prefs.eamsCoursePage = EamsSchoolPages.coursePage(result.page)
-        return Result.Profile(data.getString("name"), number, login.submitted)
-    }
-
-    private suspend fun readProfile(view: WebView, page: String): JSONObject? {
-        val script = host.context.assets.open("eams-student-profile.js").bufferedReader().use { it.readText() }
-        val expected = JSONObject.quote(page)
-        view.evaluate("""
-            (function () {
-              if (location.href !== $expected) return;
-              window.ZSJEamsProfile = null;
-              ($script)($expected).then(function (profile) {
-                window.ZSJEamsProfile = profile || {};
-              }, function () { window.ZSJEamsProfile = {}; });
-            })();
-        """.trimIndent())
-        while (EamsAutomation.loginAvailable && view.url == page) {
-            delay(400)
-            val answer = view.evaluate("location.href === $expected ? window.ZSJEamsProfile : null") as? JSONObject
-            if (answer != null) return answer
-        }
-        return null
+        EamsAutomation.recordStudentProfile(profile.name, number)
+        return Result.Profile(profile.name, number, login.submitted)
     }
 }

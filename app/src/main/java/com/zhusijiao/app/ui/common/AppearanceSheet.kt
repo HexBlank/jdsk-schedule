@@ -1,14 +1,19 @@
 package com.zhusijiao.app.ui.common
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.animation.doOnEnd
 import androidx.core.content.ContextCompat
 import com.zhusijiao.app.R
 import com.zhusijiao.app.domain.TimetableAppearance
 import com.zhusijiao.app.domain.WeekendDisplayMode
+import com.zhusijiao.app.util.Rpx
 
 /**
  * 课表外观底部面板，分两页，页签就是面板标题：
@@ -39,8 +44,12 @@ class AppearanceSheet(
     private val weekendToggle: ToggleView
     private val tabSize: TextView
     private val tabDisplay: TextView
+    private val scrollView: MaxHeightScrollView
+    private val pagesContainer: FrameLayout
     private val pageSize: View
     private val pageDisplay: View
+    private var showingDisplay: Boolean? = null
+    private var heightAnimator: ValueAnimator? = null
 
     private val heightChoice: SegmentedChoiceView
     private val paddingChoice: SegmentedChoiceView
@@ -76,10 +85,12 @@ class AppearanceSheet(
         weekendToggle = findViewById(R.id.weekendAutoToggle)
         tabSize = findViewById(R.id.appearanceTabSize)
         tabDisplay = findViewById(R.id.appearanceTabDisplay)
+        scrollView = findViewById(R.id.appearanceScroll)
+        pagesContainer = findViewById(R.id.appearancePages)
         pageSize = findViewById(R.id.appearancePageSize)
         pageDisplay = findViewById(R.id.appearancePageDisplay)
-        tabSize.setOnClickListener { showPage(display = false) }
-        tabDisplay.setOnClickListener { showPage(display = true) }
+        tabSize.setOnClickListener { showPage(display = false, animate = true) }
+        tabDisplay.setOnClickListener { showPage(display = true, animate = true) }
 
         // 开启 = 当周周六日有安排时才显示（AUTO），关闭 = 始终显示（ALWAYS）。
         // 周末列不允许完全隐藏，避免用户漏看周末课程。
@@ -162,13 +173,15 @@ class AppearanceSheet(
         renderStateStyle()
         renderResetState()
 
-        showPage(display = focusStateStyle)
+        showPage(display = focusStateStyle, animate = false)
     }
 
-    /** 两页叠放，不在的那页只是不可见：面板高度不随换页跳动。选中的页签用纯白胶囊高亮。 */
-    private fun showPage(display: Boolean) {
-        pageSize.visibility = if (display) View.INVISIBLE else View.VISIBLE
-        pageDisplay.visibility = if (display) View.VISIBLE else View.INVISIBLE
+    /** 动态自适应面板高度：未选页 GONE 零留白，切换「尺寸 / 显示」时平滑动画伸缩并微滑淡入。 */
+    private fun showPage(display: Boolean, animate: Boolean) {
+        if (showingDisplay == display) return
+        val firstInit = showingDisplay == null
+        showingDisplay = display
+
         fun style(tab: TextView, selected: Boolean) {
             tab.isSelected = selected
             tab.setBackgroundResource(if (selected) R.drawable.bg_segment_pill else 0)
@@ -177,6 +190,61 @@ class AppearanceSheet(
         }
         style(tabSize, !display)
         style(tabDisplay, display)
+
+        val incoming = if (display) pageDisplay else pageSize
+        val outgoing = if (display) pageSize else pageDisplay
+
+        if (firstInit || !animate || !Motion.enabled() || pagesContainer.width == 0) {
+            heightAnimator?.cancel()
+            pagesContainer.layoutParams = pagesContainer.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+            outgoing.visibility = View.GONE
+            incoming.visibility = View.VISIBLE
+            incoming.alpha = 1f
+            incoming.translationX = 0f
+            return
+        }
+
+        val startH = scrollView.height.coerceAtLeast(pagesContainer.height)
+        outgoing.visibility = View.GONE
+        incoming.visibility = View.VISIBLE
+        scrollView.scrollTo(0, 0)
+
+        // 精准测量目标页高度并收敛到 MaxHeightScrollView 的最大允许高度（0.72 屏高）
+        val wSpec = View.MeasureSpec.makeMeasureSpec(pagesContainer.width, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        incoming.measure(wSpec, hSpec)
+        val maxH = (context.resources.displayMetrics.heightPixels * 0.72f).toInt()
+        val endH = incoming.measuredHeight.coerceAtMost(maxH)
+
+        heightAnimator?.cancel()
+        if (startH > 0 && startH != endH) {
+            heightAnimator = ValueAnimator.ofInt(startH, endH).apply {
+                duration = 260L
+                interpolator = Motion.EASE_OUT
+                addUpdateListener { anim ->
+                    pagesContainer.layoutParams = pagesContainer.layoutParams.apply {
+                        height = anim.animatedValue as Int
+                    }
+                }
+                doOnEnd {
+                    pagesContainer.layoutParams = pagesContainer.layoutParams.apply {
+                        height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    }
+                }
+                start()
+            }
+        }
+
+        val shift = (if (display) 12f else -12f) * Rpx.density
+        incoming.animate().cancel()
+        incoming.alpha = 0f
+        incoming.translationX = shift
+        incoming.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(220L)
+            .setInterpolator(Motion.EASE_OUT)
+            .start()
     }
 
     private val allDefault get() = current.isDefault && weekendMode == WeekendDisplayMode.AUTO

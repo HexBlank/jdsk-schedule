@@ -79,8 +79,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <!-- 两页叠放，不在的那页 invisible 而不是 gone：面板高度不随换页跳动 -->
+        <!-- 动态高度容器：未选页使用 GONE 消除多余留白，切换时丝滑伸缩 -->
         <FrameLayout
+            android:id="@+id/appearancePages"
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
 
@@ -168,7 +169,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:visibility="invisible">
+                android:visibility="gone">
 
                 <LinearLayout
                     android:id="@+id/softColorRow"

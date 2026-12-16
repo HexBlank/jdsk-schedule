@@ -12,6 +12,8 @@ const time = { date: '2026-12-10', start: '09:00', end: '10:00' }
 
 function fixture({
   formStatuses = [200],
+  projectMissing = false,
+  prepareSucceeds = true,
   resultStatus = 200,
   formAction = '/eams/classroom/apply/free!search.action',
   resultPages = [{ rows: ['101'] }]
@@ -35,10 +37,15 @@ function fixture({
     elements: { namedItem: name => fields[name] }
   }
   const labels = ['名称', '校区', '教学楼', '教室设备配置', '容量']
-  function grid({ rows, range, next }) {
+  function grid({ rows, range, next, floor }) {
+    const headers = floor == null ? labels : [...labels, '楼层']
     const table = {
-      querySelectorAll: selector => selector === 'thead th' ? labels.map(textContent => ({ textContent })) :
-        rows.map(room => ({ cells: [room, '东区', '一教', '普通教室', '50'].map(textContent => ({ textContent })) }))
+      querySelectorAll: selector => selector === 'thead th' ? headers.map(textContent => ({ textContent })) :
+        rows.map(room => {
+          const cells = [room, '东区', '一教', '普通教室', '50']
+          if (floor != null) cells.push(floor)
+          return { cells: cells.map(textContent => ({ textContent })) }
+        })
     }
     return {
       querySelector: selector => selector === 'table.gridtable' ? table : range ? { title: range } : null,
@@ -53,6 +60,7 @@ function fixture({
     docs['results' + (index + 1)] = { getElementById: id => id === 'freeRoomList' ? grid(spec) : null, querySelector: () => null }
   })
   let formIndex = 0
+  let projectPrepares = 0
   const run = vm.runInNewContext('\x28' + source + '\x29', {
     location: new URL(page),
     URL,
@@ -73,11 +81,19 @@ function fixture({
       const fields = new URLSearchParams(options.body)
       requests.push({ method, fields })
       const status = stage === 'form' ? formStatuses[formIndex++] ?? 200 : resultStatus
-      const documentKey = method === 'GET' ? 'form' : 'results' + fields.get('pageNo')
+      const documentKey = method === 'GET' ? status === 500 && projectMissing ? 'EamsException <span>project not selected</span>' : 'form' :
+        'results' + fields.get('pageNo')
       return { type: 'basic', status, ok: status === 200, url: url.href, text: async () => documentKey }
     }
   })
-  return { requests, events, run: query => run(page, query, (phase, status) => events.push([phase, status])) }
+  function prepareProject() {
+    projectPrepares += 1
+    return Promise.resolve(prepareSucceeds)
+  }
+  return {
+    requests, events, projectPrepares: () => projectPrepares,
+    run: query => run(page, query, (phase, status) => events.push([phase, status]), prepareProject)
+  }
 }
 
 async function verify() {
@@ -89,12 +105,15 @@ async function verify() {
 
   const invalid = fixture()
   assert.equal((await invalid.run(time)).error, 'campus_required')
-  assert.equal((await invalid.run({ ...time, campus: '其他校区' })).error, 'filter_changed')
+  const stale = await invalid.run({ ...time, campus: '其他校区' })
+  assert.equal(stale.error, 'filter_changed')
+  assert.equal(stale.choices.campus[0].id, '10')
   assert.deepEqual(invalid.requests.map(request => request.method), ['GET'])
 
-  const query = fixture()
+  const query = fixture({ resultPages: [{ rows: ['101'], floor: '2 层' }] })
   const result = await query.run({ ...time, campus: '10', building: '20' })
   assert.equal(result.rooms[0].campus, '东区')
+  assert.equal(result.rooms[0].floor, '2 层')
   assert.deepEqual(query.requests.map(request => request.method), ['GET', 'POST'])
   const params = query.requests[1].fields
   assert.deepEqual(params.getAll('classroom.campus.id'), ['10'])
@@ -109,6 +128,7 @@ async function verify() {
   assert.equal((await recovered.run(null)).choices.campus[0].label, '东区')
   assert.deepEqual(recovered.requests.map(request => request.method), ['GET', 'GET'])
   assert.deepEqual(recovered.events.filter(([phase]) => phase === 'form_status'), [['form_status', 500], ['form_status', 200]])
+  assert.equal(recovered.projectPrepares(), 0)
   const unavailable = fixture({ formStatuses: [500, 500] })
   assert.equal((await unavailable.run(null)).status, 500)
   assert.equal(unavailable.requests.length, 2)
@@ -118,6 +138,15 @@ async function verify() {
   assert.equal(failed.status, 500)
   assert.deepEqual(rejected.requests.map(request => request.method), ['GET', 'POST'])
   console.log('PASS  筛选 GET 遇到临时 500 时重试一次，结果 POST 失败直接返回状态')
+
+  const project = fixture({ formStatuses: [500, 200], projectMissing: true })
+  assert.equal((await project.run(null)).choices.campus[0].label, '东区')
+  assert.equal(project.projectPrepares(), 1)
+  assert.deepEqual(project.requests.map(request => request.method), ['GET', 'GET'])
+  const noDefault = fixture({ formStatuses: [500], projectMissing: true, prepareSucceeds: false })
+  assert.equal((await noDefault.run({ ...time, campus: '10' })).error, 'project_unavailable')
+  assert.deepEqual(noDefault.requests.map(request => request.method), ['GET'])
+  console.log('PASS  学校提示缺少培养项目时初始化一次，失败时停在查询提交之前')
 
   const expired = fixture({ formStatuses: [403] })
   const session = await expired.run({ ...time, campus: '10' })

@@ -115,6 +115,7 @@
             android:orientation="horizontal">
 
             <ImageView
+                android:id="@+id/dayPlaceIcon"
                 android:layout_width="14dp"
                 android:layout_height="14dp"
                 android:layout_marginEnd="5dp"
@@ -123,12 +124,19 @@
 
             <TextView
                 android:id="@+id/dayPlace"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/text_secondary"
                 android:textSize="@dimen/text_small" />
+
+            <TextView
+                android:id="@+id/daySectionChip"
+                style="@style/MetaPill"
+                android:layout_marginStart="8dp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout

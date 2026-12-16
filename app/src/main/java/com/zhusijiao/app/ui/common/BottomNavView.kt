@@ -78,7 +78,7 @@ class BottomNavView @JvmOverloads constructor(
     private val colNormal = ContextCompat.getColor(context, R.color.nav_text)
     private val colActive = ContextCompat.getColor(context, R.color.accent)
     private val colLens = ContextCompat.getColor(context, R.color.accent_soft)
-    private val colLensPressed = BlockStyles.blend(colLens, ContextCompat.getColor(context, R.color.accent_strong), 0.08f)
+    private val colLensPressed = BlockStyles.blend(colLens, ContextCompat.getColor(context, R.color.accent_strong), 0.10f)
 
     private val iconsNormal = Tab.entries.associateWith { tintedIcon(it, colNormal) }
     private val iconsActive = Tab.entries.associateWith { tintedIcon(it, colActive) }
@@ -86,11 +86,16 @@ class BottomNavView @JvmOverloads constructor(
     /** 按当前页签宽度截断后的标签（中文两三个字基本不会截断，系统字体很大时兜底）。 */
     private var shownLabels: Map<Tab, CharSequence> = labelOf
 
-    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ContextCompat.getColor(context, R.color.surface) }
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFAFFFFFF.toInt() }
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = max(1f, Rpx.density * 0.5f)
-        color = 0x0F000000
+        strokeWidth = max(1f, Rpx.density * 0.6f)
+        color = 0x141D2421
+    }
+    private val innerHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = max(1f, Rpx.density * 0.75f)
+        color = 0xCCFFFFFF.toInt()
     }
     private val lensPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SHADOW_COLOR }
@@ -109,6 +114,7 @@ class BottomNavView @JvmOverloads constructor(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var navInset = 0
     private val bar = RectF()
+    private val barInner = RectF()
     private var extent = 0f
     private var shadow: Bitmap? = null
     private val lensRect = RectF()
@@ -248,6 +254,8 @@ class BottomNavView @JvmOverloads constructor(
         val left = (width - barWidth) / 2f
         val sizeChanged = abs(bar.width() - barWidth) > 0.5f || abs(bar.height() - barHeightPx()) > 0.5f
         bar.set(left, topRoom, left + barWidth, topRoom + barHeightPx())
+        val inset = max(1f, Rpx.density * 0.9f)
+        barInner.set(bar.left + inset, bar.top + inset, bar.right - inset, bar.bottom - inset)
         extent = (barWidth - 2f * barPadding) / tabs.size
         val labelRoom = extent - 2f * dpf(LABEL_INSET_DP)
         shownLabels = labelOf.mapValues { TextUtils.ellipsize(it.value, labelPaint, labelRoom, TextUtils.TruncateAt.END) }
@@ -260,28 +268,33 @@ class BottomNavView @JvmOverloads constructor(
      */
     private fun rebuildShadow() {
         val blur = dpf(SHADOW_BLUR_DP)
-        val w = (bar.width() + blur * 2f).roundToInt()
-        val h = (bar.height() + blur * 2f).roundToInt()
+        // BlurMaskFilter 高斯尾部扩散超过 1×blur，留足 2×blur 边距确保四边完全羽化归零、绝无矩形切边
+        val pad = blur * 2f
+        val w = (bar.width() + pad * 2f).roundToInt()
+        val h = (bar.height() + pad * 2f).roundToInt()
         if (w <= 0 || h <= 0) return
         shadow?.recycle()
         shadow = try {
             Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8).also { bitmap ->
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL) }
                 val radius = bar.height() / 2f
-                Canvas(bitmap).drawRoundRect(RectF(blur, blur, blur + bar.width(), blur + bar.height()), radius, radius, paint)
+                Canvas(bitmap).drawRoundRect(RectF(pad, pad, pad + bar.width(), pad + bar.height()), radius, radius, paint)
             }
         } catch (_: OutOfMemoryError) {
             null
         }
     }
 
-    /** 透镜的位置：横向以页签为单位；滑得快时被拉长压扁（果冻感），按下抬起时整体放大。 */
+    /** 透镜的位置：横向以页签为单位；滑得快时轻微果冻拉伸，按下时在胶囊内克制舒展，绝不撑爆底栏。 */
     private fun computeLensRect(out: RectF) {
         val innerHeight = bar.height() - 2f * barPadding
         val jelly = (abs(lens.velocity) / JELLY_SPEED).coerceIn(0f, 1f) * JELLY_STRETCH
-        val growth = dpf(LENS_GROWTH_DP) * 2f * lift.value
-        val w = (extent + growth) * (1f + jelly)
-        val h = (innerHeight + growth) * (1f - jelly / 2f)
+        val liftFactor = lift.value.coerceIn(0f, 1.15f)
+        val growthW = dpf(LENS_GROWTH_W_DP) * 2f * liftFactor
+        val growthH = dpf(LENS_GROWTH_H_DP) * 2f * liftFactor
+        val maxHeight = bar.height() - dpf(2f)
+        val w = (extent + growthW) * (1f + jelly)
+        val h = min(maxHeight, (innerHeight + growthH) * (1f - jelly * 0.35f))
         val centerX = bar.left + barPadding + (lens.value + 0.5f) * extent
         val centerY = bar.centerY()
         out.set(centerX - w / 2f, centerY - h / 2f, centerX + w / 2f, centerY + h / 2f)
@@ -292,23 +305,25 @@ class BottomNavView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         if (tabs.isEmpty() || bar.isEmpty) return
         canvas.save()
-        // 按下时整条栏鼓起一点；拖出两端时跟着手指被拉长
-        val swellScale = 1f + swell.value * min(PRESS_GROWTH * 2f, dpf(MAX_PRESS_GROWTH_DP) / max(bar.width(), bar.height()))
+        // 按下时整条栏极其克制地轻鼓；拖出两端时温柔橡皮筋拉动
+        val swellScale = 1f + swell.value * min(PRESS_GROWTH, dpf(MAX_PRESS_GROWTH_DP) / max(bar.width(), bar.height()))
         val pull = stretch.value
         canvas.translate(pull, 0f)
         canvas.scale(swellScale * (1f + abs(pull) / bar.width() * PULL_STRETCH), swellScale, bar.centerX(), bar.centerY())
 
         shadow?.let {
-            val blur = dpf(SHADOW_BLUR_DP)
-            canvas.drawBitmap(it, bar.left - blur, bar.top - blur + dpf(SHADOW_DY_DP), shadowPaint)
+            val pad = dpf(SHADOW_BLUR_DP) * 2f
+            canvas.drawBitmap(it, bar.left - pad, bar.top - pad + dpf(SHADOW_DY_DP), shadowPaint)
         }
         val radius = bar.height() / 2f
         canvas.drawRoundRect(bar, radius, radius, barPaint)
+        canvas.drawRoundRect(barInner, barInner.height() / 2f, barInner.height() / 2f, innerHighlightPaint)
         canvas.drawRoundRect(bar, radius, radius, edgePaint)
 
         computeLensRect(lensRect)
         val lensRadius = lensRect.height() / 2f
-        lensPaint.color = BlockStyles.blend(colLens, colLensPressed, lift.value.coerceIn(0f, 1f))
+        val liftT = lift.value.coerceIn(0f, 1f)
+        lensPaint.color = BlockStyles.blend(colLens, colLensPressed, liftT)
         canvas.drawRoundRect(lensRect, lensRadius, lensRadius, lensPaint)
         lensPath.rewind()
         lensPath.addRoundRect(lensRect, lensRadius, lensRadius, Path.Direction.CW)
@@ -555,40 +570,41 @@ class BottomNavView @JvmOverloads constructor(
 
     companion object {
         private const val BAR_HEIGHT_DP = 62f
-        private const val BAR_PADDING_DP = 4f
+        private const val BAR_PADDING_DP = 5f
         private const val EDGE_MARGIN_DP = 21f
-        /** 栏上方留给抬起的透镜的余量（透镜放大后会略微探出栏外）。 */
-        private const val TOP_ROOM_DP = 12f
+        /** 栏上方留足投影自然羽化与按压呼吸余量（透明区触摸自动穿透，不影响上方课表点击）。 */
+        private const val TOP_ROOM_DP = 28f
         private const val HIT_SLOP_DP = 8f
-        private const val MAX_ITEM_EXTENT_DP = 72f
+        private const val MAX_ITEM_EXTENT_DP = 76f
         private const val FULL_WIDTH_COUNT = 5
-        private const val ICON_DP = 24f
+        private const val ICON_DP = 23f
         private const val LABEL_GAP_DP = 2f
         private const val LABEL_INSET_DP = 2f
         private const val LABEL_SP = 10f
         /** 页面内容的末尾与栏顶之间再留一点空。 */
         private const val CONTENT_GAP_DP = 8f
 
-        private const val SHADOW_BLUR_DP = 24f
-        private const val SHADOW_DY_DP = 8f
-        private const val SHADOW_COLOR = 0x1A000000
+        private const val SHADOW_BLUR_DP = 16f
+        private const val SHADOW_DY_DP = 6f
+        private const val SHADOW_COLOR = 0x151D2421
 
-        private const val PRESS_GROWTH = 1f / 8f
-        private const val MAX_PRESS_GROWTH_DP = 16f
-        private const val LENS_GROWTH_DP = 14f
-        private const val LENS_MAGNIFY = 0.12f
+        private const val PRESS_GROWTH = 0.018f
+        private const val MAX_PRESS_GROWTH_DP = 4f
+        private const val LENS_GROWTH_W_DP = 3f
+        private const val LENS_GROWTH_H_DP = 1.5f
+        private const val LENS_MAGNIFY = 0.05f
         /** 透镜速度达到每秒这么多个页签时，果冻形变到头。 */
-        private const val JELLY_SPEED = 8f
-        private const val JELLY_STRETCH = 0.25f
+        private const val JELLY_SPEED = 10f
+        private const val JELLY_STRETCH = 0.10f
         /** 拖出两端最多再走多远（以页签为单位）。 */
-        private const val OVERDRAG = 0.35f
-        private const val PULL_LIMIT = 7f / 32f
-        private const val PULL_STRETCH = 0.5f
-        private const val FLING_PROJECTION_SECONDS = 0.1f
+        private const val OVERDRAG = 0.22f
+        private const val PULL_LIMIT = 0.14f
+        private const val PULL_STRETCH = 0.20f
+        private const val FLING_PROJECTION_SECONDS = 0.09f
 
-        private val TRACK = SpringSpec(0.12f)
-        private val LIFT = SpringSpec(0.28f, bounce = 0.2f)
-        private val SETTLE = SpringSpec(0.5f, bounce = 0.32f)
+        private val TRACK = SpringSpec(0.11f)
+        private val LIFT = SpringSpec(0.24f, bounce = 0.08f)
+        private val SETTLE = SpringSpec(0.36f, bounce = 0.14f)
 
         /** 栏底到屏幕底边的距离：至少 21dp；有三键导航条时坐在导航条上方。 */
         private fun bottomMarginPx(navInset: Int): Float =

@@ -5,6 +5,7 @@
   2. 识别出来后整页换成结果：来源一行（可重选）、课程预览、导入到哪里、名称 / 第 1 周 / 总周数，保存钉在底部。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -60,13 +61,19 @@
 
                 <LinearLayout
                     style="@style/FormGroup"
-                    android:layout_marginTop="16dp">
+                    android:layout_marginTop="14dp">
 
                     <LinearLayout
                         android:id="@+id/fileBtn"
                         style="@style/FormRow"
                         android:clickable="true"
                         android:focusable="true">
+
+                        <ImageView
+                            style="@style/FormRowIconBox"
+                            android:background="@drawable/bg_icon_blue"
+                            android:src="@drawable/ic_menu_import"
+                            app:tint="@color/pill_blue_fg" />
 
                         <TextView
                             style="@style/FormRowLabel"
@@ -77,13 +84,21 @@
                         <TextView style="@style/FormRowChevron" />
                     </LinearLayout>
 
-                    <View style="@style/FormDivider" />
+                    <View
+                        style="@style/FormDivider"
+                        android:layout_marginStart="62dp" />
 
                     <LinearLayout
                         android:id="@+id/clipBtn"
                         style="@style/FormRow"
                         android:clickable="true"
                         android:focusable="true">
+
+                        <ImageView
+                            style="@style/FormRowIconBox"
+                            android:background="@drawable/bg_icon_mint"
+                            android:src="@drawable/ic_nav_library"
+                            app:tint="@color/pill_mint_fg" />
 
                         <TextView
                             style="@style/FormRowLabel"
@@ -94,13 +109,21 @@
                         <TextView style="@style/FormRowChevron" />
                     </LinearLayout>
 
-                    <View style="@style/FormDivider" />
+                    <View
+                        style="@style/FormDivider"
+                        android:layout_marginStart="62dp" />
 
                     <LinearLayout
                         android:id="@+id/pasteRow"
                         style="@style/FormRow"
                         android:clickable="true"
                         android:focusable="true">
+
+                        <ImageView
+                            style="@style/FormRowIconBox"
+                            android:background="@drawable/bg_icon_neutral"
+                            android:src="@drawable/ic_edit_small"
+                            app:tint="@color/pill_neutral_fg" />
 
                         <TextView
                             style="@style/FormRowLabel"
@@ -157,13 +180,19 @@
 
                 <LinearLayout
                     style="@style/FormGroup"
-                    android:layout_marginTop="20dp">
+                    android:layout_marginTop="14dp">
 
                     <LinearLayout
                         android:id="@+id/guideBtn"
                         style="@style/FormRow"
                         android:clickable="true"
                         android:focusable="true">
+
+                        <ImageView
+                            style="@style/FormRowIconBox"
+                            android:background="@drawable/bg_icon_amber"
+                            android:src="@drawable/ic_info"
+                            app:tint="@color/pill_amber_fg" />
 
                         <TextView
                             style="@style/FormRowLabel"
@@ -174,13 +203,21 @@
                         <TextView style="@style/FormRowChevron" />
                     </LinearLayout>
 
-                    <View style="@style/FormDivider" />
+                    <View
+                        style="@style/FormDivider"
+                        android:layout_marginStart="62dp" />
 
                     <LinearLayout
                         android:id="@+id/copyHelperBtn"
                         style="@style/FormRow"
                         android:clickable="true"
                         android:focusable="true">
+
+                        <ImageView
+                            style="@style/FormRowIconBox"
+                            android:background="@drawable/bg_icon_cyan"
+                            android:src="@drawable/ic_code"
+                            app:tint="@color/pill_cyan_fg" />
 
                         <TextView
                             style="@style/FormRowLabel"
@@ -240,7 +277,8 @@
 
                 <LinearLayout
                     android:id="@+id/coursePreview"
-                    style="@style/FormGroup" />
+                    style="@style/FormGroup"
+                    android:orientation="vertical" />
 
                 <!-- JSON 备份：课程以外还会一并恢复的内容（值），没有就不显示 -->
                 <TextView

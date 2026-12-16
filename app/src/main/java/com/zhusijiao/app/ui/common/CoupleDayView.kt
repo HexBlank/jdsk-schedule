@@ -394,7 +394,7 @@ class CoupleDayView @JvmOverloads constructor(
             namePaint.isStrikeThruText = ghost
             drawLine(canvas, item.title, namePaint, rect.left + padX, y1, available)
             namePaint.isStrikeThruText = false
-            val sub = if (isEvent) "$time · ${item.position}" else item.position
+            val sub = if (isEvent) listOf(time, item.position).filter { it.isNotBlank() }.joinToString("  ") else item.position
             val y2 = y1 + namePaint.descent() - subPaint.ascent()
             if (sub.isNotBlank() && y2 + subPaint.descent() <= rect.bottom) {
                 drawLine(canvas, sub, subPaint, rect.left + padX, y2, available)

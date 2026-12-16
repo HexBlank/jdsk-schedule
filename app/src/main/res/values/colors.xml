@@ -118,4 +118,18 @@
     <color name="toast_action">#86C8BC</color>
     <color name="toast_success">#3D9A7C</color>
     <color name="toast_error">#D9553B</color>
+
+    <!-- FlClash 风格柔和图标底托与语义微胶囊 -->
+    <color name="pill_mint_bg">#E6F4EE</color>
+    <color name="pill_mint_fg">#246B57</color>
+    <color name="pill_cyan_bg">#E5F2F6</color>
+    <color name="pill_cyan_fg">#236C80</color>
+    <color name="pill_blue_bg">#E8F0FA</color>
+    <color name="pill_blue_fg">#325F9B</color>
+    <color name="pill_amber_bg">#FDF0DF</color>
+    <color name="pill_amber_fg">#A65B06</color>
+    <color name="pill_rose_bg">#FCE9EE</color>
+    <color name="pill_rose_fg">#B34A6B</color>
+    <color name="pill_neutral_bg">#EEF1F0</color>
+    <color name="pill_neutral_fg">#5F6965</color>
 </resources>

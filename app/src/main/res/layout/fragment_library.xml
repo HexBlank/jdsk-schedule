@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -25,34 +26,40 @@
             android:paddingEnd="@dimen/page_padding"
             android:paddingBottom="16dp">
 
-            <!-- 轻盈的双快捷入口卡片（有课表时显示） -->
+            <!-- FlClash / MacroFactor 风格双列柔和入口卡片（有课表时显示） -->
             <LinearLayout
                 android:id="@+id/actionRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <LinearLayout
                     android:id="@+id/importBtn"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="60dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_next_class"
                     android:clickable="true"
+                    android:clipToOutline="true"
+                    tools:targetApi="s"
                     android:focusable="true"
-                    android:gravity="center"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp">
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:stateListAnimator="@animator/press_scale">
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_icon_mint"
                         android:importantForAccessibility="no"
+                        android:padding="7dp"
                         android:src="@drawable/ic_menu_import"
-                        app:tint="@color/accent" />
+                        app:tint="@color/pill_mint_fg" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -66,24 +73,29 @@
                 <LinearLayout
                     android:id="@+id/joinBtn"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="60dp"
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_next_class"
                     android:clickable="true"
+                    android:clipToOutline="true"
+                    tools:targetApi="s"
                     android:focusable="true"
-                    android:gravity="center"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp">
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:stateListAnimator="@animator/press_scale">
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_icon_blue"
                         android:importantForAccessibility="no"
+                        android:padding="7dp"
                         android:src="@drawable/ic_menu_add"
-                        app:tint="@color/accent" />
+                        app:tint="@color/pill_blue_fg" />
 
                     <TextView
                         android:layout_width="wrap_content"

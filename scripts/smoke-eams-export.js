@@ -46,9 +46,10 @@ function makeElement(tag) {
   return el
 }
 
-function run({ withBridge, automatic = false, expired = false, multi = false }) {
+async function run({ withBridge, automatic = false, expired = false, multi = false, prepareProject = false }) {
   const body = makeElement('body')
   const calls = { onSchedule: [], onError: [], onLog: [], onProjects: [] }
+  const fetches = []
   const projects = ['本科', '微专业'].map((textContent, i) => ({
     textContent,
     className: i === 0 ? 'selected' : '',
@@ -75,18 +76,22 @@ function run({ withBridge, automatic = false, expired = false, multi = false }) 
     URL,
     Promise,
     ZSJAutoRefresh: automatic,
+    ZSJHeadless: prepareProject,
     DOMParser: class {
       parseFromString(html) {
         return { querySelector: () => null, querySelectorAll: () => html.includes('navmenu') ? projects : [] }
       }
     },
-    fetch: (url) => Promise.resolve({
-      ok: true,
-      status: 200,
-      text: () => Promise.resolve(expired ? '<html>登录</html>' :
-        /courseTable\.action/.test(url) ? COURSE_HTML : /dataQuery/.test(url) ? '42' :
-          multi && /courseTableForStd\.action/.test(url) ? '<div class="navmenu"></div>' : STUDENT_HTML)
-    })
+    fetch: (url) => {
+      fetches.push(String(url))
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(expired ? '<html>登录</html>' :
+          /courseTable\.action/.test(url) ? COURSE_HTML : /dataQuery/.test(url) ? '42' :
+            multi && /courseTableForStd\.action/.test(url) ? '<div class="navmenu"></div>' : STUDENT_HTML)
+      })
+    }
   }
   windowMock.window = windowMock
   if (withBridge) {
@@ -104,14 +109,18 @@ function run({ withBridge, automatic = false, expired = false, multi = false }) 
   ctx.location = windowMock.location
   vm.runInContext(SCRIPT, ctx)
 
+  let projectReady
+  if (prepareProject) projectReady = await ctx.window.ZSJExport.prepareDefaultProject()
+  else if (automatic) ctx.window.ZSJExport.requestScheduleData()
+  else ctx.window.ZSJExport.run()
   return new Promise((resolve) => {
-    if (automatic) ctx.window.ZSJExport.requestScheduleData()
-    else ctx.window.ZSJExport.run()
     // 两次 fetch + 若干 then，留够微任务轮转
     setImmediate(() => setImmediate(() => setImmediate(() => {
       const panel = documentMock.getElementById('zsj-export-panel')
       resolve({
         calls,
+        fetches,
+        projectReady,
         button: ctx.window.ZSJExport.__button?.textContent,
         automaticResult: ctx.window.ZSJScheduleRequest?.result,
         panelTitle: panel ? panel.children[0].textContent : null,
@@ -150,7 +159,12 @@ function run({ withBridge, automatic = false, expired = false, multi = false }) 
   const multi = await run({ withBridge: true, multi: true })
   check('手动导入保留培养项目选择', multi.calls.onProjects[0]?.projects.length === 2 && !multi.calls.onSchedule.length)
   const automaticMulti = await run({ withBridge: false, automatic: true, multi: true })
-  check('自动刷新不猜测多项目组合', automaticMulti.automaticResult?.error === true)
+  check('自动刷新不猜测多项目组合', automaticMulti.automaticResult?.error === true &&
+    automaticMulti.automaticResult?.code === 'multiple_projects')
+  const classroomProject = await run({ withBridge: false, multi: true, prepareProject: true })
+  check('筛选初始化只进入学校默认培养项目', classroomProject.projectReady &&
+    classroomProject.fetches.length === 2 && classroomProject.fetches[1].endsWith('innerIndex.action?projectId=1') &&
+    !classroomProject.button)
 
   console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`)
   process.exit(failed === 0 ? 0 : 1)

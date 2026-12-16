@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     style="@style/FormRow" android:clickable="true" android:focusable="true">
-    <ImageView android:id="@+id/actionRowIcon" android:layout_width="22dp" android:layout_height="22dp"
-        android:layout_marginEnd="14dp" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/actionRowIcon" android:layout_width="32dp" android:layout_height="32dp"
+        android:layout_marginEnd="12dp" android:padding="7dp" android:scaleType="fitCenter"
+        android:background="@drawable/bg_pill_neutral" android:importantForAccessibility="no" />
     <TextView android:id="@+id/actionRowLabel" android:layout_width="0dp" android:layout_height="wrap_content"
         android:layout_weight="1" android:textSize="@dimen/text_body" android:textColor="@color/text_primary"
         android:importantForAccessibility="no" />
-    <ImageView android:id="@+id/actionRowCheck" android:layout_width="22dp" android:layout_height="22dp"
+    <TextView android:id="@+id/actionRowValue" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginStart="8dp" android:ellipsize="end" android:maxLines="1" android:maxWidth="150dp"
+        android:textSize="@dimen/text_small" android:textColor="@color/text_secondary"
+        android:importantForAccessibility="no" android:visibility="gone" />
+    <ImageView android:id="@+id/actionRowCheck" android:layout_width="20dp" android:layout_height="20dp"
         android:layout_marginStart="8dp" android:src="@drawable/ic_menu_check"
-        android:importantForAccessibility="no" android:visibility="invisible" />
+        android:importantForAccessibility="no" android:visibility="gone" />
 </LinearLayout>

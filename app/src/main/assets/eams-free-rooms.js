@@ -1,5 +1,5 @@
 // 使用教务 WebView 的登录会话请求表单和查询结果，分离页面展示与数据读取。
-async function (page, query, report) {
+async function (page, query, report, prepareProject) {
   'use strict';
   if (location.href !== page) return {error: 'page_changed'};
   if (query && !query.campus) return {error: 'campus_required'};
@@ -75,20 +75,30 @@ async function (page, query, report) {
   function readPage(table) {
     var headers = Array.from(table.querySelectorAll('thead th'), function (column) { return column.textContent.trim(); });
     var columns = ['名称', '校区', '教学楼', '教室设备配置', '容量'].map(function (header) { return headers.indexOf(header); });
+    var floorColumn = headers.findIndex(function (header) { return header === '楼层' || header === '所在楼层'; });
     if (columns.includes(-1)) throw {error: 'result_layout'};
     return Array.from(table.querySelectorAll('tbody tr')).filter(function (row) {
       return row.cells.length === headers.length;
     }).map(function (row) {
       var values = columns.map(function (index) { return row.cells[index].textContent.trim(); });
       return {name: values[0], campus: values[1], building: values[2], type: values[3],
-        seats: /^\d+$/.test(values[4]) ? Number(values[4]) : null};
+        seats: /^\d+$/.test(values[4]) ? Number(values[4]) : null,
+        floor: floorColumn === -1 ? '' : row.cells[floorColumn].textContent.trim()};
     });
   }
 
   try {
     report('requesting_form');
     var response = await request(formUrl, null, 'form_status');
-    if ([500, 502, 503, 504].includes(response.status)) {
+    var errorPage = response.status === 500 ? await response.text() : '';
+    if (/\bEamsException\b/.test(errorPage) && /\bproject not selected\b/i.test(errorPage)) {
+      report('project_missing');
+      var prepared = await Promise.resolve().then(prepareProject).catch(function () { return false; });
+      if (!prepared) throw {error: 'project_unavailable'};
+      report('project_ready');
+      await new Promise(function (resume) { setTimeout(resume, 3000); });
+      response = await request(formUrl, null, 'form_status');
+    } else if ([500, 502, 503, 504].includes(response.status)) {
       report('retrying_form');
       await new Promise(function (resume) { setTimeout(resume, 1500); });
       response = await request(formUrl, null, 'form_status');
@@ -102,17 +112,19 @@ async function (page, query, report) {
     var fields = form.elements;
     var filters = {campus: 'classroom.campus.id', building: 'classroom.building.id', type: 'classroom.type.id'};
     var choices = {};
+    var filterChanged = false;
     Object.keys(filters).forEach(function (key) {
       var select = fields.namedItem(filters[key]);
       if (!select || !select.options) throw {error: 'form_fields'};
       choices[key] = readOptions(select);
       if (!query) return;
       var choice = query[key] || '';
-      if (choice && !choices[key].some(function (option) { return option.id === choice; })) throw {error: 'filter_changed'};
-      select.value = choice;
+      if (choice && !choices[key].some(function (option) { return option.id === choice; })) filterChanged = true;
+      else select.value = choice;
     });
     if (!choices.campus.length) throw {error: 'campus_unavailable'};
     if (!query) return {choices: choices};
+    if (filterChanged) return {error: 'filter_changed', choices: choices};
 
     var body = new URLSearchParams(new FormData(form));
     if (body.getAll(filters.campus).length !== 1 || body.get(filters.campus) !== query.campus) throw {error: 'campus_required'};

@@ -216,7 +216,7 @@ object ClassReminders {
         if (test) title = context.getString(R.string.reminder_notify_test_prefix, title)
         val text = listOf("${item.startTime}–${item.endTime}", item.position)
             .filter { it.isNotBlank() }
-            .joinToString(" · ")
+            .joinToString("  ")
         val detail = if (item.teacher.isBlank()) text else "$text\n${item.teacher}"
 
         val open = Intent(context, MainActivity::class.java)

@@ -29,6 +29,7 @@ import com.zhusijiao.app.ui.join.JoinActivity
 import com.zhusijiao.app.ui.share.ShareActivity
 import com.zhusijiao.app.util.SyncLogClipboard
 import com.zhusijiao.app.util.Ui
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** 课表库页：本机与已加入课表的列表管理。 */
@@ -71,6 +72,7 @@ class LibraryFragment : Fragment(), Refreshable {
     }
 
     private fun load(syncRemote: Boolean = true) {
+        val binding = _binding ?: return
         binding.skeletonList.visibility = View.VISIBLE
         binding.emptyState.visibility = View.GONE
         binding.cardList.removeAllViews()
@@ -78,6 +80,7 @@ class LibraryFragment : Fragment(), Refreshable {
             try {
                 val activeId = Prefs.activeScheduleId
                 val schedules = ApiClient.listSchedules()
+                if (_binding !== binding) return@launch
                 binding.skeletonList.visibility = View.GONE
                 binding.countText.text = getString(R.string.library_count, schedules.size)
                 // 空的时候只剩「一句标题 + 按钮」：顶部按钮行与列表标题让位给空状态
@@ -91,14 +94,20 @@ class LibraryFragment : Fragment(), Refreshable {
                 }
                 if (syncRemote && !ApiClient.isLocalMode && !syncRunning) {
                     syncRunning = true
-                    val synced = ApiClient.syncSchedules()
-                    syncRunning = false
-                    if (_binding == null) return@launch
+                    try {
+                        ApiClient.syncSchedules()
+                    } finally {
+                        syncRunning = false
+                    }
+                    if (_binding !== binding) return@launch
                     ApiClient.takeNewSyncError()?.let { Ui.toastError(requireContext(), it) }
                     // 失败时也重绘：卡片上的同步状态可能变成「同步失败」
                     load(syncRemote = false)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (_binding !== binding) return@launch
                 binding.skeletonList.visibility = View.GONE
                 Ui.toastError(requireContext(), e.message ?: getString(R.string.common_load_failed))
             }
@@ -115,16 +124,10 @@ class LibraryFragment : Fragment(), Refreshable {
         card.cardName.text = item.name
         card.cardThumb.setSchedule(item)
         card.activeTag.visibility = if (active) View.VISIBLE else View.GONE
-        // 情侣课表：TA 看到的就是当前课表，并进同一个标签
-        card.activeTag.setText(
-            if (ApiClient.coupleState().bound) R.string.library_active_couple_tag else R.string.library_active_tag
-        )
-        card.cardMeta.text = getString(
-            R.string.library_meta_format,
-            courseCount,
-            item.totalWeeks,
-            DateUtils.relativeTime(item.updatedAt)
-        )
+        card.coupleVisibleTag.visibility = if (active && ApiClient.coupleState().bound) View.VISIBLE else View.GONE
+        card.cardMetaCourses.text = getString(R.string.library_meta_courses, courseCount)
+        card.cardMetaWeeks.text = getString(R.string.import_week_count, item.totalWeeks)
+        card.cardMetaUpdated.text = DateUtils.relativeTime(item.updatedAt)
 
         val shared = ApiClient.isShared(item.id)
         val pending = ApiClient.isSyncPending(item.id)

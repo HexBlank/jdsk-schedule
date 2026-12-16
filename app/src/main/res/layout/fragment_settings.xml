@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 设置：轻分组标题 + 行首统一矢量图标 + 无描边纯白圆角卡；技术排查项收纳进「高级与诊断」 -->
+<!-- 设置页（吸收 FlClash 美学）：最顶栏教务身份卡片 + 柔和图标底托分组列表 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -23,14 +24,110 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:paddingStart="@dimen/page_padding"
-            android:paddingTop="2dp"
+            android:paddingTop="6dp"
             android:paddingEnd="@dimen/page_padding"
             android:paddingBottom="16dp">
+
+            <!-- ===== 最顶栏：教务账号与自动登录身份卡（点击进入教务同步二级页） ===== -->
+            <LinearLayout
+                android:id="@+id/eamsProfileCard"
+                style="@style/FormGroup"
+                android:animateLayoutChanges="true"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingTop="15dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="15dp"
+                android:stateListAnimator="@animator/press_scale">
+
+                <FrameLayout
+                    android:layout_width="46dp"
+                    android:layout_height="46dp">
+
+                    <ImageView
+                        android:id="@+id/eamsAvatarBg"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
+                        android:background="@drawable/bg_icon_mint"
+                        android:importantForAccessibility="no"
+                        android:padding="11dp"
+                        android:src="@drawable/ic_graduation" />
+
+                    <View
+                        android:id="@+id/eamsStatusDot"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:layout_gravity="end|bottom"
+                        android:background="@drawable/sync_dot_gray" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/eamsProfileTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/eams_card_title_guest"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/text_subtitle"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/eamsProfileBadge"
+                            style="@style/MetaPill"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/eamsProfileNumber"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/text_hint"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <ImageView
+                    android:id="@+id/eamsPrivacyBtn"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/bg_pill_neutral"
+                    android:clickable="true"
+                    android:contentDescription="@string/eams_hide_info_desc"
+                    android:focusable="true"
+                    android:padding="9dp"
+                    android:src="@drawable/ic_eye_open"
+                    android:visibility="gone" />
+
+                <TextView style="@style/FormRowChevron" />
+            </LinearLayout>
 
             <!-- ===== 课表 ===== -->
             <TextView
                 style="@style/FormGroupTitle"
-                android:layout_marginTop="8dp"
                 android:text="@string/settings_group_schedule" />
 
             <LinearLayout style="@style/FormGroup">
@@ -42,8 +139,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_menu_appearance" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_mint"
+                        android:src="@drawable/ic_menu_appearance"
+                        app:tint="@color/pill_mint_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -56,7 +155,34 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
+
+                <LinearLayout
+                    android:id="@+id/menuWidgetStyle"
+                    style="@style/FormRow"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_blue"
+                        android:src="@drawable/ic_widget"
+                        app:tint="@color/pill_blue_fg" />
+
+                    <TextView
+                        style="@style/FormRowLabel"
+                        android:text="@string/widget_settings_row" />
+
+                    <TextView
+                        android:id="@+id/widgetStyleSub"
+                        style="@style/FormRowValue" />
+
+                    <TextView style="@style/FormRowChevron" />
+                </LinearLayout>
+
+                <View
+                    style="@style/FormDivider"
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuReminder"
@@ -65,8 +191,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_bell" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_amber"
+                        android:src="@drawable/ic_bell"
+                        app:tint="@color/pill_amber_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -80,31 +208,10 @@
                 </LinearLayout>
 
                 <View
+                    android:id="@+id/freeRoomsDivider"
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
-
-                <LinearLayout
-                    android:id="@+id/menuEamsAutomation"
-                    style="@style/FormRow"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_nav_schedule" />
-
-                    <TextView
-                        style="@style/FormRowLabel"
-                        android:layout_width="0dp"
-                        android:layout_weight="1"
-                        android:text="@string/eams_automation_title" />
-
-                    <TextView style="@style/FormRowChevron" />
-                </LinearLayout>
-
-                <View
-                    style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:id="@+id/menuFreeRooms"
@@ -113,7 +220,11 @@
                     android:focusable="true"
                     android:visibility="gone">
 
-                    <ImageView style="@style/FormRowIcon" android:src="@drawable/ic_nav_schedule" />
+                    <ImageView
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_cyan"
+                        android:src="@drawable/ic_building"
+                        app:tint="@color/pill_cyan_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -125,10 +236,8 @@
                 </LinearLayout>
 
                 <View
-                    android:id="@+id/freeRoomsDivider"
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp"
-                    android:visibility="gone" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuLeave"
@@ -137,8 +246,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_menu_leave" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_neutral"
+                        android:src="@drawable/ic_menu_leave"
+                        app:tint="@color/pill_neutral_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -153,7 +264,7 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuCouple"
@@ -162,8 +273,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_nav_couple" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_rose"
+                        android:src="@drawable/ic_nav_couple"
+                        app:tint="@color/pill_rose_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -178,7 +291,7 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuExport"
@@ -187,8 +300,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_menu_export" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_blue"
+                        android:src="@drawable/ic_menu_export"
+                        app:tint="@color/pill_blue_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -214,23 +329,27 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_update" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_mint"
+                        android:src="@drawable/ic_update"
+                        app:tint="@color/pill_mint_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
                         android:text="@string/settings_update_check" />
 
                     <TextView
                         android:id="@+id/updateCurrentVersion"
-                        style="@style/FormRowValue" />
+                        style="@style/MetaPill" />
 
                     <TextView style="@style/FormRowChevron" />
                 </LinearLayout>
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/updateAutoRow"
@@ -241,8 +360,10 @@
                     tools:ignore="KeyboardInaccessibleWidget">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_menu_channel" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_blue"
+                        android:src="@drawable/ic_menu_channel"
+                        app:tint="@color/pill_blue_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -252,16 +373,15 @@
 
                     <com.zhusijiao.app.ui.common.ToggleView
                         android:id="@+id/updateAutoToggle"
-                        android:layout_width="50dp"
-                        android:layout_height="32dp"
+                        android:layout_width="52dp"
+                        android:layout_height="34dp"
                         android:contentDescription="@string/settings_update_auto" />
                 </LinearLayout>
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
-                <!-- 收纳更新通道、服务器地址、同步日志；右侧仍直观呈现服务器连接点与当前地址 -->
                 <LinearLayout
                     android:id="@+id/menuAdvanced"
                     style="@style/FormRow"
@@ -269,8 +389,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_tune" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_neutral"
+                        android:src="@drawable/ic_tune"
+                        app:tint="@color/pill_neutral_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -280,8 +402,8 @@
 
                     <View
                         android:id="@+id/serverStatusDot"
-                        android:layout_width="12dp"
-                        android:layout_height="12dp"
+                        android:layout_width="10dp"
+                        android:layout_height="10dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/sync_dot_gray" />
 
@@ -290,7 +412,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
-                        android:maxWidth="150dp"
+                        android:maxWidth="140dp"
                         android:maxLines="1"
                         android:textColor="@color/text_secondary"
                         android:textSize="@dimen/text_small" />
@@ -313,8 +435,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_chat" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_cyan"
+                        android:src="@drawable/ic_chat"
+                        app:tint="@color/pill_cyan_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -327,7 +451,7 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuOpenSource"
@@ -336,8 +460,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_code" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_neutral"
+                        android:src="@drawable/ic_code"
+                        app:tint="@color/pill_neutral_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -352,7 +478,7 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuSupport"
@@ -361,8 +487,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_gift" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_rose"
+                        android:src="@drawable/ic_gift"
+                        app:tint="@color/pill_rose_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -375,7 +503,7 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuPrivacy"
@@ -384,8 +512,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_shield" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_mint"
+                        android:src="@drawable/ic_shield"
+                        app:tint="@color/pill_mint_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -398,7 +528,7 @@
 
                 <View
                     style="@style/FormDivider"
-                    android:layout_marginStart="48dp" />
+                    android:layout_marginStart="62dp" />
 
                 <LinearLayout
                     android:id="@+id/menuAbout"
@@ -407,8 +537,10 @@
                     android:focusable="true">
 
                     <ImageView
-                        style="@style/FormRowIcon"
-                        android:src="@drawable/ic_info" />
+                        style="@style/FormRowIconBox"
+                        android:background="@drawable/bg_icon_neutral"
+                        android:src="@drawable/ic_info"
+                        app:tint="@color/pill_neutral_fg" />
 
                     <TextView
                         style="@style/FormRowLabel"
@@ -435,7 +567,8 @@
                         style="@style/FormRowLabel"
                         android:layout_marginEnd="0dp"
                         android:text="@string/settings_delete_account"
-                        android:textColor="@color/danger" />
+                        android:textColor="@color/danger"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
